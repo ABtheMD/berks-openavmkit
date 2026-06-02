@@ -8,10 +8,12 @@ from openavmkit.settings_gen.contracts import ColumnMapping, FileProfile
 
 try:
     from rapidfuzz import fuzz as _rf_fuzz   # optional, faster/better
+
     def _ratio(a: str, b: str) -> float:
         return _rf_fuzz.token_set_ratio(a, b) / 100.0
 except Exception:   # pragma: no cover - fallback path
     import difflib
+
     def _ratio(a: str, b: str) -> float:
         return difflib.SequenceMatcher(None, a, b).ratio()
 
@@ -95,7 +97,10 @@ def score_candidates(
     # fuzzy against canonical name + dictionary name/description text
     for canonical, entry in data_dictionary.items():
         score = min(_ratio(norm, normalize_name(canonical)), 1.0)
-        score = max(score, _ratio(norm, normalize_name(str(entry.get("name", "")))))
+        score = max(
+            score,
+            _ratio(norm, normalize_name(str(entry.get("name", "")))),
+        )
         score = min(score, 1.0) * _FUZZY_CEILING
         if score > 0:
             consider(canonical, round(score, 4), "fuzzy")
@@ -110,12 +115,13 @@ def score_candidates(
 # Decision layer — dtype gate, coercion, one-to-one guard
 # ---------------------------------------------------------------------------
 
-# Canonical data-dictionary type -> the load dtype string the pipeline expects.
+# Canonical data-dictionary type -> the load dtype string the pipeline
+# expects.
 _DD_TYPE_TO_LOAD_DTYPE = {
-    "string": None,        # plain rename; no coercion needed for string fields
+    "string": None,  # plain rename; no coercion needed for string fields
     "number": "float",
     "percent": "float",
-    "boolean": None,      # left as plain rename; field_classification normalizes booleans
+    "boolean": None,  # left as plain rename; field_classification normalizes
     "date": "datetime",
     "geometry": None,
 }
@@ -167,7 +173,9 @@ def map_columns(
     for col in file_profile.columns:
         best_canonical = None
         best = (0.0, "unmapped", None)
-        for canonical, score, reason in score_candidates(col.source_name, data_dictionary, alias_lookup):
+        for canonical, score, reason in score_candidates(
+            col.source_name, data_dictionary, alias_lookup
+        ):
             dd_type = data_dictionary.get(canonical, {}).get("type", "string")
             coercion = None
             if not _dtype_compatible(dd_type, col.dtype):
@@ -198,11 +206,22 @@ def map_columns(
             and winner.get(canonical) == col.source_name
         )
         if not active:
-            results.append(ColumnMapping(col.source_name, None, score, "unmapped", None))
+            results.append(
+                ColumnMapping(col.source_name, None, score, "unmapped", None)
+            )
             continue
         dd_type = data_dictionary.get(canonical, {}).get("type", "string")
         dtype = _DD_TYPE_TO_LOAD_DTYPE.get(dd_type)
         if canonical in ("key", "key2"):
             dtype = "string"   # keys always coerced to string
-        results.append(ColumnMapping(col.source_name, canonical, score, reason, dtype, coercion))
+        results.append(
+            ColumnMapping(
+                col.source_name,
+                canonical,
+                score,
+                reason,
+                dtype,
+                coercion,
+            )
+        )
     return results

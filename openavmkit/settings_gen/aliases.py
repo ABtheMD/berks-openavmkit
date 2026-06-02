@@ -32,7 +32,8 @@ def build_alias_lookup(table: dict[str, list[str]]) -> dict[str, str]:
     """Invert the alias table to a token -> canonical lookup.
 
     When a token appears under multiple canonicals, the first wins (table
-    order). Tokens are assumed already normalized.
+    order). Tokens are normalized via ``normalize_name`` so lookups match how
+    source columns are normalized.
 
     Parameters
     ----------
