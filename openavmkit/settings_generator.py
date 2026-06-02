@@ -343,6 +343,57 @@ def build_field_classification(mapped_canon: set, dd: dict) -> dict:
     return out
 
 
+def build_important(mapped_canon: set, dd: dict) -> dict:
+    """field_classification.important: location fields actually mapped.
+
+    Parameters
+    ----------
+    mapped_canon : set
+        Canonical field names that were successfully mapped.
+    dd : dict
+        Data dictionary mapping canonical names to metadata.
+
+    Returns
+    -------
+    dict
+        ``{"locations": [...sorted...], "fields": {}}``.
+    """
+    locations = [
+        c for c in sorted(mapped_canon)
+        if "location" in dd.get(c, {}).get("groups", [])
+    ]
+    return {"locations": locations, "fields": {}}
+
+
+def build_try_variables(mapped_canon: set, dd: dict) -> dict:
+    """Candidate variables for the try_variables experiment.
+
+    Returns mapped numeric features, excluding keys, sale fields, and
+    assessor values (which would be circular).
+
+    Parameters
+    ----------
+    mapped_canon : set
+        Canonical field names that were successfully mapped.
+    dd : dict
+        Data dictionary mapping canonical names to metadata.
+
+    Returns
+    -------
+    dict
+        ``{"variables": [...sorted...], "skip": []}``.
+    """
+    skip_prefixes = ("assr_",)
+    variables = [
+        c for c in sorted(mapped_canon)
+        if dd.get(c, {}).get("type") in ("number", "percent")
+        and "sale" not in dd.get(c, {}).get("groups", [])
+        and not c.startswith(skip_prefixes)
+        and c not in ("key", "key2")
+    ]
+    return {"variables": variables, "skip": []}
+
+
 def build_enrich_geometry(corpus) -> list:
     """List geo handles (excluding geo_parcels) for spatial joins.
 
@@ -783,9 +834,13 @@ def assemble(
         process["enrich"] = {"geometry": geoms}
     settings["data"] = {"load": data_load, "process": process}
     settings["modeling"] = build_modeling(mapped_canon)
+    settings["modeling"]["try_variables"] = build_try_variables(mapped_canon, dd)
     settings["analysis"] = build_analysis(mapped_canon)
     field_class = build_field_classification(mapped_canon, dd)
-    if field_class:
+    important = build_important(mapped_canon, dd)
+    if field_class or important["locations"]:
+        field_class = field_class or {}
+        field_class["important"] = important
         settings["field_classification"] = field_class
 
     if corpus.missing_target:

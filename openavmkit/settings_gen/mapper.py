@@ -186,15 +186,37 @@ def map_columns(
             if score > best[0]:
                 best = (score, reason, coercion)
                 best_canonical = canonical
+        # FIX #5: string source -> _num canonical redirects to _txt sibling
+        if (
+            best_canonical is not None
+            and best_canonical.endswith("_num")
+            and col.dtype == "string"
+        ):
+            txt_sibling = best_canonical[:-4] + "_txt"
+            if txt_sibling in data_dictionary:
+                best_canonical = txt_sibling
+                best = (best[0], "num->txt redirect", None)
         proposals[col.source_name] = (best_canonical, best[0], best[1], best[2])
 
     # 2. one-to-one guard: each canonical kept only for its top claimant
+    # FIX #3: on exact score tie, prefer the lower-cardinality source column
+    card: dict[str, int] = {
+        col.source_name: col.cardinality for col in file_profile.columns
+    }
     winner: dict[str, str] = {}
     for src, (canonical, score, _reason, _coercion) in proposals.items():
         if canonical is None or score < threshold:
             continue
-        if canonical not in winner or score > proposals[winner[canonical]][1]:
+        cur = winner.get(canonical)
+        if cur is None:
             winner[canonical] = src
+        else:
+            cur_score = proposals[cur][1]
+            if score > cur_score or (
+                score == cur_score
+                and card.get(src, 1e9) < card.get(cur, 1e9)
+            ):
+                winner[canonical] = src
 
     # 3. build ColumnMapping list
     results: list[ColumnMapping] = []

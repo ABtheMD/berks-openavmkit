@@ -705,3 +705,75 @@ def test_geo_entry_drops_sale_fields():
     entry = gen.build_data_load_entry(fp, cols, filename="geo/parcels.geoparquet")
     assert "sale_price" not in entry["load"]
     assert "key" in entry["load"]
+
+
+# ---------------------------------------------------------------------------
+# FIX #5 — string source aliased to _num canonical redirects to _txt sibling
+# ---------------------------------------------------------------------------
+
+def test_string_num_canonical_redirects_to_txt():
+    dd = {
+        "bldg_condition_num": {"name": "Condition", "type": "number"},
+        "bldg_condition_txt": {"name": "Condition text", "type": "string"},
+    }
+    lookup = {"phycond": "bldg_condition_num"}
+    prof = _profile([("PHYCOND", "string")])  # text codes, profiled as string
+    result = mapper_mod.map_columns(prof, dd, lookup, threshold=0.6)
+    m = result[0]
+    assert m.canonical == "bldg_condition_txt"
+    assert m.coercion is None
+
+
+# ---------------------------------------------------------------------------
+# FIX #3 — low-cardinality wins on tie for same canonical
+# ---------------------------------------------------------------------------
+
+def test_land_class_prefers_low_cardinality_source():
+    dd = {"land_class": {"name": "Land class", "type": "string"}}
+    lookup = {"class": "land_class", "luc": "land_class"}
+    prof = FileProfile(
+        path="in/p.csv", handle="parcels", role="parcels",
+        is_embedded_sales=False,
+        role_reason="", role_confidence=1.0,
+        columns=[
+            ColumnProfile("CLASS", "string", 0.0, 7, 0.001, []),
+            ColumnProfile("LUC", "string", 0.0, 183, 0.04, []),
+        ],
+        has_geometry=False, crs=None, row_count_est=5000, sale_signal=False,
+    )
+    result = mapper_mod.map_columns(prof, dd, lookup, threshold=0.6)
+    by = {m.source_col: m for m in result}
+    assert by["CLASS"].canonical == "land_class"
+    assert by["LUC"].canonical is None
+
+
+# ---------------------------------------------------------------------------
+# FIX #6 — emit important.locations and try_variables
+# ---------------------------------------------------------------------------
+
+def test_build_important_lists_mapped_locations():
+    dd = {
+        "neighborhood": {"type": "string", "groups": ["location"]},
+        "city": {"type": "string", "groups": ["location"]},
+        "bldg_area_finished_sqft": {"type": "number"},
+    }
+    imp = gen.build_important(
+        {"neighborhood", "city", "bldg_area_finished_sqft"}, dd
+    )
+    assert set(imp["locations"]) == {"neighborhood", "city"}
+
+
+def test_build_try_variables_numeric_no_assessor_no_sale():
+    dd = {
+        "bldg_area_finished_sqft": {"type": "number"},
+        "land_area_sqft": {"type": "number"},
+        "assr_market_value": {"type": "number"},
+        "sale_price": {"type": "number", "groups": ["sale"]},
+        "neighborhood": {"type": "string", "groups": ["location"]},
+    }
+    tv = gen.build_try_variables(set(dd), dd)
+    assert "bldg_area_finished_sqft" in tv["variables"]
+    assert "land_area_sqft" in tv["variables"]
+    assert "assr_market_value" not in tv["variables"]
+    assert "sale_price" not in tv["variables"]
+    assert "neighborhood" not in tv["variables"]
