@@ -8,6 +8,7 @@ from openavmkit.settings_gen.contracts import (
 )
 from openavmkit.settings_gen import aliases as alias_mod
 from openavmkit.settings_gen import mapper as mapper_mod
+from openavmkit.settings_gen import profiler as profiler_mod
 
 
 def test_contracts_instantiate():
@@ -149,3 +150,25 @@ def test_map_columns_key_forced_to_string():
     result = mapper_mod.map_columns(prof, dd, lookup, threshold=0.6)
     assert result[0].canonical == "key"
     assert result[0].dtype == "string"
+
+
+def test_discover_files_and_handles(tmp_path):
+    (tmp_path / "parcels.csv").write_text("a,b\n1,2\n")
+    (tmp_path / "sale.csv").write_text("a,b\n1,2\n")
+    geo = tmp_path / "geo"
+    geo.mkdir()
+    (geo / "parcels.parquet").write_bytes(b"")  # presence only
+    (tmp_path / "notes.txt").write_text("ignore me")
+
+    found = profiler_mod.discover_files(str(tmp_path))
+    rels = sorted(p[1] for p in found)  # (abspath, handle)
+    assert "parcels" in rels
+    assert "sale" in rels
+    assert "geo_parcels" in rels
+    assert all("notes" not in r for r in rels)
+
+
+def test_derive_handle():
+    assert profiler_mod.derive_handle("geo/parcels.parquet") == "geo_parcels"
+    assert profiler_mod.derive_handle("sale.csv") == "sale"
+    assert profiler_mod.derive_handle("Building.CSV") == "building"
