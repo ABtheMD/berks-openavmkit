@@ -9,7 +9,6 @@ from __future__ import annotations
 from openavmkit.settings_gen.contracts import (
     ColumnMapping,
     FileProfile,
-    CorpusProfile,
     GroupProfile,
 )
 
