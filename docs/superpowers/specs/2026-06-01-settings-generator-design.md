@@ -282,3 +282,14 @@ Returns the dict so notebook users can inspect/tweak before writing. The CLI is 
 - **Metric units** are designed-for (unit table + `_sqm`/`_m` canonicals) but not yet validated against a live metric portal; sample a Canadian/EU jurisdiction when convenient.
 - **Key-prefix derivation** is the most heuristic-heavy piece; if it proves brittle across jurisdictions, fall back to emitting both keys unmodified with a `__comment` rather than a derivation calc.
 - Five jurisdictions sampled (Guilford, Berks, Puerto Rico, Philadelphia, LA County) — deemed sufficient coverage of naming / sales-layout / file-structure axes to lock v1 heuristics.
+
+### Deferred to a later iteration (implemented as documented-not-built in v1)
+
+A final holistic review confirmed the following are intentionally **not** emitted by v1; they are low-impact and the generated file is fully loadable without them:
+
+- **`key_sale` calc on sales entries.** The `ref.dupes_sales` rule subsets on `key_sale`, but no `calc` builds it. This does not break loading — `_handle_duplicated_rows` no-ops when `key_sale` is absent and OpenAVMKit derives the sale key downstream. A future version can synthesize `["join", ["values", <key>, <date>], "str:---"]`.
+- **`valid_sale` / `vacant_sale` stubs.** Not emitted; the user adds these per jurisdiction (they are inherently jurisdiction-specific deed/qualification logic).
+- **Date-format string detection.** Datetime-like columns are tagged `datetime` but a `strftime` format string is not inferred; pandas' default parsing is relied on.
+- **Wide sale-history `__comment`.** Numbered sale-history groups are collapsed into a generic `__unmapped_group_*` comment rather than a melt-recommendation note.
+
+Everything else in the Stage-3 table — locality (incl. center from lat/lon), data.load (+ embedded sales, numbered-group collapse, unit-conversion calc for acres/cuerdas/hectares, key-prefix → key/key2), merge, fill, enrich.geometry, modeling, analysis, field_classification, and the missing-target diagnostic — is implemented and wired through `generate_settings()` end-to-end.
