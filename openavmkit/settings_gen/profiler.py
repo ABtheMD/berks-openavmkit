@@ -283,6 +283,14 @@ def detect_key_prefix(profile: FileProfile) -> KeyPrefixRel | None:
 
 
 _VALUE_HINTS = ("value", "assessed", "assd", "mktval", "roll_")
+_SALES_NAME_HINTS = (
+    "sale", "sales", "transaction", "transfer", "conveyance"
+)
+_DETAIL_NAME_HINTS = (
+    "residential", "commercial", "condo", "apartment", "dwelling",
+    "improvement", "building",
+)
+_MASTER_NAME_HINTS = ("master", "parcel", "universe", "fabric")
 
 
 def _has_key(profile: FileProfile) -> bool:
@@ -291,8 +299,36 @@ def _has_key(profile: FileProfile) -> bool:
 
 def _has_characteristics(profile: FileProfile) -> bool:
     norms = [_norm(c.source_name) for c in profile.columns]
-    wanted = ("area", "sqft", "sfla", "bedroom", "bath", "year", "yrblt", "stories")
+    wanted = (
+        "area", "sqft", "sfla", "bedroom", "bath", "year", "yrblt", "stories"
+    )
     return any(any(w in n for w in wanted) for n in norms)
+
+
+def _looks_like_sales_name(handle: str) -> bool:
+    n = _norm(handle)
+    return any(t in n for t in _SALES_NAME_HINTS)
+
+
+def _is_sale_or_key_col(name: str) -> bool:
+    n = _norm(name)
+    return (
+        any(h in n for h in _KEY_HINTS)
+        or any(h in n for h in _PRICE_HINTS)
+        or any(h in n for h in _DATE_HINTS)
+        or any(h in n for h in ("deed", "book", "page", "sale"))
+    )
+
+
+def _sale_dominated(profile: FileProfile) -> bool:
+    """A sale-signal file whose columns are almost entirely key + sale fields."""
+    if not profile.sale_signal:
+        return False
+    others = [
+        c for c in profile.columns
+        if not _is_sale_or_key_col(c.source_name)
+    ]
+    return len(others) <= 3
 
 
 def assign_roles(profiles: list[FileProfile]) -> CorpusProfile:
@@ -330,26 +366,40 @@ def assign_roles(profiles: list[FileProfile]) -> CorpusProfile:
             p.role_reason = "has geometry"
             p.role_confidence = 0.9 if p is geo_parcels else 0.7
 
-    # standalone sales file: sale-signal dominant AND name looks like sales
-    sales_file = next(
-        (
-            p
-            for p in tabulars
-            if p.sale_signal
-            and ("sale" in _norm(p.handle) or not _has_characteristics(p))
-        ),
-        None,
-    )
+    # standalone sales file: a sale-ish name, OR a sale-dominated thin
+    # extract when another keyed table can serve as the universe. A wide
+    # parcel-master file with an embedded sale is NOT a standalone sales file.
+    keyed_tabulars = [p for p in tabulars if _has_key(p)]
+    sales_file = None
+    for p in tabulars:
+        if not p.sale_signal:
+            continue
+        if _looks_like_sales_name(p.handle):
+            sales_file = p
+            break
+        if _sale_dominated(p) and any(q is not p for q in keyed_tabulars):
+            sales_file = p
+            break
     if sales_file is not None:
         sales_file.role = "sales"
         sales_file.role_reason = "sale signal, standalone"
         sales_file.role_confidence = 0.8
 
-    # parcels = largest remaining tabular with a key
+    # parcels = best remaining keyed tabular: prefer a master/parcel-named
+    # file, de-prefer per-class detail files, then most rows, then leanest.
     parcel_candidates = [
         p for p in tabulars if p is not sales_file and _has_key(p)
     ]
-    parcels_file = max(parcel_candidates, key=lambda p: p.row_count_est, default=None)
+
+    def _parcels_rank(p):
+        n = _norm(p.handle)
+        master = 1 if any(t in n for t in _MASTER_NAME_HINTS) else 0
+        detail = 1 if any(t in n for t in _DETAIL_NAME_HINTS) else 0
+        return (master, -detail, p.row_count_est, -len(p.columns))
+
+    parcels_file = max(
+        parcel_candidates, key=_parcels_rank, default=None
+    )
     if parcels_file is not None:
         parcels_file.role = "parcels"
         parcels_file.role_reason = "largest tabular with key"

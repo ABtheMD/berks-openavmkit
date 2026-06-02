@@ -592,3 +592,69 @@ def test_assemble_includes_fill_and_field_classification(tmp_path):
     raw = _json.loads(out.read_text())
     assert "fill" in raw["data"]["process"]
     assert "field_classification" in raw
+
+
+def test_assign_roles_iasworld_master_is_universe():
+    master = _fp("cama_master", [
+        ("PARID", "string"), ("OWN1", "string"), ("ACRES", "float"),
+        ("MUNI", "string"), ("CLASS", "string"), ("LAND_VALUE", "float"),
+        ("PRICE", "float"), ("SALEDT", "datetime"),
+    ], rows=5000, sale_signal=True)
+    res = _fp("cama_residential", [
+        ("PARID", "string"), ("SFLA", "float"), ("YRBLT", "float"),
+        ("BEDROOMS", "float"), ("FULLBATHS", "float"),
+        ("PRICE", "float"), ("SALEDT", "datetime"),
+    ], rows=5000, sale_signal=True)
+    comm = _fp("cama_commercial", [
+        ("PARID", "string"), ("STRUCTURE", "string"), ("USETYPE1", "string"),
+        ("AREA1", "float"), ("EXTWALL1", "string"),
+        ("PRICE", "float"), ("SALEDT", "datetime"),
+    ], rows=5000, sale_signal=True)
+    geo = _fp("geo_parcels", [("PARID", "string")], has_geom=True, rows=5000)
+    corpus = profiler_mod.assign_roles([comm, master, res, geo])
+    by = {f.handle: f for f in corpus.files}
+    assert by["cama_master"].role == "parcels"
+    assert by["cama_master"].is_embedded_sales is True
+    assert by["cama_residential"].role == "supplemental"
+    assert by["cama_commercial"].role == "supplemental"
+
+
+def test_center_from_geometry(tmp_path):
+    import geopandas as gpd
+    from shapely.geometry import Polygon
+    (tmp_path / "in" / "geo").mkdir(parents=True)
+    (tmp_path / "in" / "parcels.csv").write_text("KEY,TOTAL_ACRES\n1,0.5\n2,1.0\n")
+    gdf = gpd.GeoDataFrame(
+        {"KEY": ["1", "2"]},
+        geometry=[
+            Polygon([
+                (-118.0, 34.0), (-118.0, 34.1),
+                (-117.9, 34.1), (-117.9, 34.0),
+            ]),
+            Polygon([
+                (-118.2, 34.2), (-118.2, 34.3),
+                (-118.1, 34.3), (-118.1, 34.2),
+            ]),
+        ],
+        crs="EPSG:4326",
+    )
+    gdf.to_parquet(tmp_path / "in" / "geo" / "parcels.geoparquet")
+    settings = gen.generate_settings(
+        str(tmp_path / "in"), slug="us-ca-test", write=False
+    )
+    c = settings["locality"]["center"]
+    assert c is not None
+    assert 33.9 < c["latitude"] < 34.4
+    assert -118.3 < c["longitude"] < -117.8
+
+
+def test_center_rejects_out_of_range_latlon():
+    f = _fp("parcels", [("X_COORD", "float"), ("Y_COORD", "float")])
+    f.role = "parcels"
+    f.columns[0].samples = [246702.9, 246800.0]   # X_COORD (projected)
+    f.columns[1].samples = [263722.9, 263800.0]   # Y_COORD (projected)
+    f.latlon_cols = ("Y_COORD", "X_COORD")        # (lat_col, lon_col)
+    corpus = CorpusProfile(
+        files=[f], missing_target=True, missing_target_cause="geometry_only"
+    )
+    assert gen._compute_center(corpus) is None

@@ -456,24 +456,53 @@ def _data_dictionary() -> dict:
     return get_data_dictionary(loaded if loaded is not None else {})
 
 
-def _compute_center(corpus: CorpusProfile) -> dict | None:
-    """Approx jurisdiction center from a file's lat/lon column samples."""
+def _compute_center(corpus) -> dict | None:
+    """Approximate jurisdiction center.
+
+    Prefers a centroid computed from the parcel geometry file; falls back to
+    lat/lon attribute columns, but only when values are within real coordinate
+    ranges (guards against projected X/Y columns).
+    """
+    geo_files = sorted(
+        (f for f in corpus.files if f.has_geometry),
+        key=lambda f: 0 if f.role == "geo_parcels" else 1,
+    )
+    for f in geo_files:
+        c = _centroid_from_geometry(f.path)
+        if c:
+            return c
     for f in corpus.files:
         if not f.latlon_cols:
             continue
-        lat_col, lon_col = f.latlon_cols
         by = {c.source_name: c for c in f.columns}
-        lat_c = by.get(lat_col)
-        lon_c = by.get(lon_col)
-        if lat_c is None or lon_c is None:
-            continue
-        lat = [x for x in lat_c.samples if isinstance(x, (int, float))]
-        lon = [x for x in lon_c.samples if isinstance(x, (int, float))]
+        lat_col, lon_col = f.latlon_cols
+        lat = [x for x in by[lat_col].samples if isinstance(x, (int, float))]
+        lon = [x for x in by[lon_col].samples if isinstance(x, (int, float))]
         if lat and lon:
-            return {
-                "latitude": sum(lat) / len(lat),
-                "longitude": sum(lon) / len(lon),
-            }
+            la, lo = sum(lat) / len(lat), sum(lon) / len(lon)
+            if -90 <= la <= 90 and -180 <= lo <= 180:
+                return {"latitude": la, "longitude": lo}
+    return None
+
+
+def _centroid_from_geometry(path: str) -> dict | None:
+    """Mean centroid (in WGS84) of a geometry file, or None on any problem."""
+    try:
+        import geopandas as gpd
+        if str(path).lower().endswith((".parquet", ".geoparquet")):
+            gdf = gpd.read_parquet(path)
+        else:
+            gdf = gpd.read_file(path)
+        if gdf.empty or "geometry" not in gdf or gdf.geometry.isna().all():
+            return None
+        if gdf.crs is not None and gdf.crs.to_epsg() != 4326:
+            gdf = gdf.to_crs(4326)
+        cent = gdf.geometry.centroid
+        la, lo = float(cent.y.mean()), float(cent.x.mean())
+        if -90 <= la <= 90 and -180 <= lo <= 180:
+            return {"latitude": la, "longitude": lo}
+    except Exception:
+        return None
     return None
 
 
