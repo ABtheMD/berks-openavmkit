@@ -20,6 +20,8 @@ By looking into `openavmkit/pipeline.py`, you’ll find the list of **public fun
 - Initializing & Syncing the notebooks:
 	- ‎`init_notebook()`:
 		- Initialize the notebook environment for a specific locality.
+	- `generate_settings()`:
+		- Scaffold a best-effort `settings.json` from a directory of raw data files (CSV/parquet/geo). Discovers files, maps source columns to canonical field names, and assembles a structurally complete settings file to refine by hand.
 	- `load_settings()`:
 		- Load and return the settings dictionary for the locality.
 	- `cloud_sync()`:
