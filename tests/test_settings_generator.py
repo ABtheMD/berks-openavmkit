@@ -286,3 +286,32 @@ def test_build_data_load_entry_emits_dtypes_and_unmapped():
     assert entry["load"]["key"] == ["GDV_REID", "string"]
     assert entry["load"]["bldg_area_finished_sqft"] == ["HEATED_AREA", "float"]
     assert "MYSTERY" in entry["__unmapped"]
+
+
+def test_unit_table_calc():
+    assert gen.unit_calc("TOTAL_ACRES", "acres", "imperial") == ["*", "TOTAL_ACRES", 43560]
+    assert gen.unit_calc("CUERDAS", "cuerdas", "imperial") == ["*", "CUERDAS", 42306.96]
+    assert gen.unit_calc("CUERDAS", "cuerdas", "metric") == ["*", "CUERDAS", 3930.4]
+
+
+def test_collapse_unmapped_groups():
+    unmapped = ["TYPE1", "TYPE2", "TYPE3", "FOO"]
+    groups = [GroupProfile("TYPE", ["TYPE1", "TYPE2", "TYPE3"], [])]
+    collapsed, leftover = gen.collapse_unmapped_groups(unmapped, groups)
+    assert "__unmapped_group_TYPE" in collapsed
+    assert leftover == ["FOO"]
+
+
+def test_build_embedded_sales_entry():
+    cols = [
+        ColumnMapping("PARID", "key", 0.95, "alias", "string", None),
+        ColumnMapping("PRICE", "sale_price", 0.95, "alias", "float", None),
+        ColumnMapping("SALEDT", "sale_date", 0.95, "alias", "datetime", None),
+        ColumnMapping("SFLA", "bldg_area_finished_sqft", 0.95, "alias", "float", None),
+    ]
+    entry = gen.build_embedded_sales_entry(cols, filename="cama.csv")
+    assert entry["filename"] == "cama.csv"
+    assert "sale_price" in entry["load"]
+    assert "sale_date" in entry["load"]
+    assert "bldg_area_finished_sqft" not in entry["load"]  # only key + sale fields
+    assert entry["dupes"] == "$$ref.dupes_sales"
