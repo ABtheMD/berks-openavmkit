@@ -34,7 +34,11 @@ def build_locality(slug: str, units: str, center: dict | None) -> dict:
         The ``locality`` block.
     """
     parts = slug.split("-")
-    loc: dict = {"__comment": "Fill in name; state/county parsed from slug.", "slug": slug, "units": units}
+    loc: dict = {
+        "__comment": "Fill in name; state/county parsed from slug.",
+        "slug": slug,
+        "units": units,
+    }
     if len(parts) >= 3 and parts[1] in _US_STATES:
         loc["state"] = parts[1].upper()
         loc["name"] = parts[2].replace("_", " ").title()
