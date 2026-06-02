@@ -1,5 +1,7 @@
 import json as _json
 
+import openavmkit.pipeline as pipeline
+
 from openavmkit.settings_gen.contracts import (
     ColumnProfile,
     GroupProfile,
@@ -444,3 +446,10 @@ def test_cli_main_writes_file(tmp_path):
     assert out.exists()
     loaded = load_settings(str(out))
     assert loaded["locality"]["slug"] == "us-nc-test"
+
+
+def test_pipeline_wrapper_returns_dict(tmp_path):
+    _write_guilford_like(tmp_path)
+    settings = pipeline.generate_settings(str(tmp_path), slug="us-nc-test", write=False)
+    assert settings["locality"]["slug"] == "us-nc-test"
+    assert "data" in settings

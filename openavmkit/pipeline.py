@@ -27,6 +27,7 @@ import openavmkit.ratio_study
 import openavmkit.horizontal_equity_study
 import openavmkit.vertical_equity_study
 import openavmkit.cleaning
+import openavmkit.settings_generator
 
 from dotenv import load_dotenv, find_dotenv
 
@@ -2269,3 +2270,50 @@ def _set_locality(nbs, locality: str):
     print(f"base path = {nbs.base_path}")
     print(f"current path = {os.getcwd()}")
     return nbs
+
+
+def generate_settings(
+    data_dir: str,
+    *,
+    sample_rows: int = 1000,
+    threshold: float = 0.6,
+    slug: str = None,
+    units: str = "imperial",
+    out_path: str = None,
+    write: bool = True,
+    force: bool = False,
+) -> dict:
+    """Scaffold a best-effort ``settings.json`` from a directory of data files.
+
+    Thin wrapper over :func:`openavmkit.settings_generator.generate_settings`
+    so notebooks can call it directly. Discovers files, maps source columns to
+    canonical field names, and assembles a structurally complete settings dict.
+
+    Parameters
+    ----------
+    data_dir : str
+        Directory of input data files.
+    sample_rows : int, optional
+        Rows sampled per file when profiling (default 1000).
+    threshold : float, optional
+        Mapping confidence cutoff (default 0.6).
+    slug : str, optional
+        Locality slug; defaults to the directory name.
+    units : str, optional
+        ``imperial`` or ``metric`` (default ``imperial``).
+    out_path : str, optional
+        Output path; defaults to ``<data_dir>/../settings.json``.
+    write : bool, optional
+        Whether to write the file to disk (default True).
+    force : bool, optional
+        Overwrite an existing output, backing it up to ``settings.json.bak``.
+
+    Returns
+    -------
+    dict
+        The generated settings dictionary.
+    """
+    return openavmkit.settings_generator.generate_settings(
+        data_dir, sample_rows=sample_rows, threshold=threshold, slug=slug,
+        units=units, out_path=out_path, write=write, force=force,
+    )
