@@ -7,7 +7,13 @@ import re
 
 import pandas as pd
 
-from openavmkit.settings_gen.contracts import ColumnProfile, CorpusProfile, FileProfile, GroupProfile, KeyPrefixRel
+from openavmkit.settings_gen.contracts import (
+    ColumnProfile,
+    CorpusProfile,
+    FileProfile,
+    GroupProfile,
+    KeyPrefixRel,
+)
 
 _DATA_EXTS = {".csv", ".parquet", ".geoparquet", ".shp", ".gpkg"}
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
@@ -74,7 +80,9 @@ def _pandas_dtype_family(series: "pd.Series") -> str:
     return "string"
 
 
-def _read_sample(path: str, sample_rows: int) -> tuple["pd.DataFrame", bool, "str | None"]:
+def _read_sample(path: str, sample_rows: int) -> (
+    tuple["pd.DataFrame", bool, "str | None"]
+):
     """Return (sample_df, has_geometry, crs)."""
     ext = os.path.splitext(path)[1].lower()
     if ext in (".parquet", ".geoparquet", ".shp", ".gpkg"):
@@ -159,7 +167,9 @@ def _norm(name: str) -> str:
     return normalize_name(name)
 
 
-def detect_numbered_groups(colnames: list[str], min_size: int = 3) -> list[GroupProfile]:
+def detect_numbered_groups(
+    colnames: list[str], min_size: int = 3
+) -> list[GroupProfile]:
     """Group columns sharing a base with a numeric suffix (e.g. SALEPR1..3).
 
     Parameters
@@ -234,7 +244,11 @@ def detect_latlon_cols(profile: FileProfile) -> tuple | None:
 
 
 def _key_like(profile: FileProfile) -> list[ColumnProfile]:
-    return [c for c in profile.columns if any(h in _norm(c.source_name) for h in _KEY_HINTS)]
+    return [
+        c
+        for c in profile.columns
+        if any(h in _norm(c.source_name) for h in _KEY_HINTS)
+    ]
 
 
 def detect_key_prefix(profile: FileProfile) -> KeyPrefixRel | None:
@@ -256,9 +270,15 @@ def detect_key_prefix(profile: FileProfile) -> KeyPrefixRel | None:
         for b in keys:
             if a is b or not a.samples or not b.samples:
                 continue
-            pairs = list(zip([str(x) for x in a.samples], [str(x) for x in b.samples]))
-            if pairs and all(av.startswith(bv) and len(av) > len(bv) for av, bv in pairs):
-                return KeyPrefixRel(granular=a.source_name, truncated=b.source_name)
+            a_samples = [str(x) for x in a.samples]
+            b_samples = [str(x) for x in b.samples]
+            pairs = list(zip(a_samples, b_samples))
+            if pairs and all(
+                av.startswith(bv) and len(av) > len(bv) for av, bv in pairs
+            ):
+                return KeyPrefixRel(
+                    granular=a.source_name, truncated=b.source_name
+                )
     return None
 
 
@@ -310,10 +330,14 @@ def assign_roles(profiles: list[FileProfile]) -> CorpusProfile:
             p.role_reason = "has geometry"
             p.role_confidence = 0.9 if p is geo_parcels else 0.7
 
-    # standalone sales file: sale-signal dominant AND name looks like sales / few chars
+    # standalone sales file: sale-signal dominant AND name looks like sales
     sales_file = next(
-        (p for p in tabulars
-         if p.sale_signal and ("sale" in _norm(p.handle) or not _has_characteristics(p))),
+        (
+            p
+            for p in tabulars
+            if p.sale_signal
+            and ("sale" in _norm(p.handle) or not _has_characteristics(p))
+        ),
         None,
     )
     if sales_file is not None:
@@ -356,4 +380,8 @@ def assign_roles(profiles: list[FileProfile]) -> CorpusProfile:
         missing = True
         cause = "non_disclosure" if (has_chars or has_values) else "geometry_only"
 
-    return CorpusProfile(files=profiles, missing_target=missing, missing_target_cause=cause)
+    return CorpusProfile(
+        files=profiles,
+        missing_target=missing,
+        missing_target_cause=cause,
+    )

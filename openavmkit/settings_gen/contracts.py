@@ -11,7 +11,8 @@ class ColumnProfile:
     """Profile of one source column (from a sampled read)."""
 
     source_name: str
-    dtype: str            # pandas-derived: "string" | "float" | "int" | "bool" | "datetime" | "geometry"
+    # pandas-derived: "string" | "float" | "int" | "bool" | "datetime"
+    dtype: str
     null_pct: float
     cardinality: int
     cardinality_ratio: float
@@ -41,7 +42,8 @@ class FileProfile:
 
     path: str
     handle: str
-    role: Optional[str]          # "parcels"|"sales"|"geo"|"geo_parcels"|"supplemental"|None
+    # "parcels"|"sales"|"geo"|"geo_parcels"|"supplemental"|None
+    role: Optional[str]
     is_embedded_sales: bool
     role_reason: str
     role_confidence: float
@@ -51,7 +53,8 @@ class FileProfile:
     row_count_est: int
     sale_signal: bool
     numbered_groups: list[GroupProfile] = field(default_factory=list)
-    latlon_cols: Optional[tuple] = None       # (lat_col, lon_col) or None
+    # (lat_col, lon_col) or None
+    latlon_cols: Optional[tuple] = None
     key_prefix_rel: Optional[KeyPrefixRel] = None
 
 
@@ -63,8 +66,10 @@ class ColumnMapping:
     canonical: Optional[str]     # None => unmapped
     confidence: float
     reason: str
-    dtype: Optional[str]         # load dtype to emit: "string"|"float"|"datetime"|None
-    coercion: Optional[str] = None   # e.g. "asint" when name match overrides dtype mismatch
+    # load dtype to emit: "string"|"float"|"datetime"|None
+    dtype: Optional[str]
+    # e.g. "asint" when name match overrides dtype mismatch
+    coercion: Optional[str] = None
 
 
 @dataclass
