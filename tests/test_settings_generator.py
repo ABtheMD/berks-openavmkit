@@ -9,6 +9,7 @@ from openavmkit.settings_gen.contracts import (
 from openavmkit.settings_gen import aliases as alias_mod
 from openavmkit.settings_gen import mapper as mapper_mod
 from openavmkit.settings_gen import profiler as profiler_mod
+from openavmkit import settings_generator as gen
 
 
 def test_contracts_instantiate():
@@ -260,3 +261,28 @@ def test_assign_roles_missing_target_geometry_only():
     corpus = profiler_mod.assign_roles([geo])
     assert corpus.missing_target is True
     assert corpus.missing_target_cause == "geometry_only"
+
+
+def test_build_locality_parses_slug():
+    loc = gen.build_locality("us-nc-guilford", units="imperial", center=None)
+    assert loc["slug"] == "us-nc-guilford"
+    assert loc["state"] == "NC"
+    assert loc["units"] == "imperial"
+    # non-standard slug (no state) still works
+    loc2 = gen.build_locality("pr-catastro", units="imperial", center=None)
+    assert loc2["slug"] == "pr-catastro"
+
+
+def test_build_data_load_entry_emits_dtypes_and_unmapped():
+    cols = [
+        ColumnMapping("GDV_REID", "key", 0.95, "alias", "string", None),
+        ColumnMapping("HEATED_AREA", "bldg_area_finished_sqft", 0.95, "alias", "float", None),
+        ColumnMapping("MYSTERY", None, 0.2, "unmapped", None, None),
+    ]
+    fp = _fp("parcels", [("GDV_REID", "string"), ("HEATED_AREA", "float"), ("MYSTERY", "string")])
+    fp.role = "parcels"
+    entry = gen.build_data_load_entry(fp, cols, filename="parcels.csv")
+    assert entry["filename"] == "parcels.csv"
+    assert entry["load"]["key"] == ["GDV_REID", "string"]
+    assert entry["load"]["bldg_area_finished_sqft"] == ["HEATED_AREA", "float"]
+    assert "MYSTERY" in entry["__unmapped"]
