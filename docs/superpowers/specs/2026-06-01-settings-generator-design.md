@@ -34,17 +34,24 @@ We want a **generator** that takes a directory of data files and produces a **st
 
 ## Schema patterns observed (informing v1)
 
-Two real jurisdictions anchor the design. They are deliberately different so the generator doesn't overfit to one shape.
+Five real jurisdictions anchor the design, deliberately spanning different naming conventions, sales layouts, file structures, and unit systems so the generator doesn't overfit to one shape. Schemas were harvested from each jurisdiction's open-data portal (ArcGIS GeoServices REST / DCAT catalog / Socrata) without downloading bulk data — see "Alias table" for the harvesting method.
 
-| Aspect | Guilford County, NC (bundled) | Berks County, PA (open data portal) |
-|---|---|---|
-| CAMA vendor style | County-built; `GDV_REID`, `HEATED_AREA`, `GRADE` | iasWorld/Tyler-style; `PARID`, `SFLA`, `YRBLT`, `PHYCOND`, `LUC` |
-| File layout | Separate `parcels.csv`, `sale.csv`, `building.csv` + geo parquets | One wide CAMA file (Master / Residential / Commercial variants) + a geometry-only parcel layer |
-| Sales | **Separate sales file** with `sale_date` + `sale_price` | **Embedded in the CAMA record**: a current sale (`PRICE`+`SALEDT`+`BOOK`/`PAGE`) plus a wide sale history (`SALEPR1/SALEMTH1/SALEYR1`, …2, …3) |
-| Width | Moderate | Very wide (commercial file = 232 cols) with **numbered repeated-group columns** (`TYPE1..8`, `CODE1..8`, `SECT1..8`, `APTUNITS1..8`) |
-| Role competition | One clear parcels file | **Several files** (Master/Res/Commercial) each carry `PARID` and overlap |
+| Jurisdiction | Naming style | Sales | Characteristics | Units | Primary design driver |
+|---|---|---|---|---|---|
+| Guilford County, NC (bundled) | `UPPER_SNAKE` (`GDV_REID`, `HEATED_AREA`, `GRADE`) | **Separate file** (`sale.csv`) | Rich, separate `building.csv` | imperial | baseline (multi-file) |
+| Berks County, PA | `UPPERCASE` iasWorld/Tyler (`PARID`, `SFLA`, `YRBLT`, `PHYCOND`) | **Embedded, wide history** (`PRICE`+`SALEDT`; `SALEPR1/2/3`) | Rich, same wide file (232 cols) | imperial | embedded sales, numbered groups, competing CAMA files |
+| Puerto Rico (SIGE/CRIM) | **Spanish** (`num_catastro`, `barrio`, `municipio`, `cali`/`clasi`) | **Thin separate CSV** (key+price+date) or **absent** in public layers | Very sparse (geometry + zoning only) | **cuerdas** | language-extensible aliases, unit table, key-prefix, thin/absent sales |
+| Philadelphia, PA (OPA) | `lower_snake`, near-canonical (`sale_price`, `total_livable_area`, `year_built`) | **Embedded single sale** | Rich, same file | imperial | exact-match tier; dtype-override coercion |
+| Los Angeles County (Assessor) | `CamelCase` (`SQFTmain`, `YearBuilt`, `Roll_ImpValue`) | **None — non-disclosure state** (Prop 13) | Rich + assessed values | imperial | camelCase normalize; missing-target diagnostic |
 
-These observations drive three v1 capabilities the original outline lacked: **embedded-sales detection**, **numbered-group summarization**, and **multi-file role resolution**. They are folded into the stages below. (Source for Berks schemas: the ArcGIS GeoServices REST layers behind the county's ArcGIS Hub / DCAT catalog — see "Alias table" for how portals are harvested.)
+These observations drive the v1 capabilities the original outline lacked, all folded into the stages below:
+
+- **Embedded-sales detection** + **numbered-group summarization** + **multi-file role resolution** (Berks).
+- **Language-extensible aliases**, an **extensible unit-conversion table** (cuerdas/acres/hectares), **key-prefix detection**, and **thin / absent sales handling** (Puerto Rico).
+- **Exact-match tier** validation and **dtype-override-on-strong-name-match coercion** (Philadelphia, e.g. `year_built` typed `String` → `bldg_year_built` via `asint`).
+- **camelCase normalization** and a **missing-modeling-target diagnostic** — the rich-characteristics-but-no-`sale_price` case is an entire *class* of jurisdictions (California and other non-disclosure states), so this is a v1 must-have, not an edge case (Los Angeles).
+
+**Units note:** no live *metric* jurisdiction was sampled, but OpenAVMKit already supports metric and the `data_dictionary` carries the `_sqm`/`_m` canonicals, so the unit table (seeded with cuerdas/acres/hectares → sqft/sqm) covers the metric path by construction. Treated as designed-but-not-portal-tested.
 
 ## Architecture
 
@@ -81,9 +88,10 @@ data_dir ─▶ Profiler ─▶ [FileProfile, …]
 
 ### Stage contracts (dataclasses)
 
-- **`FileProfile`**: `path`, `handle`, `role` (`parcels`|`sales`|`geo`|`geo_parcels`|`supplemental`), `role_reason`, `role_confidence`, `columns: list[ColumnProfile]`, `has_geometry`, `crs`, `row_count_est`.
+- **`FileProfile`**: `path`, `handle`, `role` (`parcels`|`sales`|`geo`|`geo_parcels`|`supplemental`), `is_embedded_sales` (dual-role flag), `role_reason`, `role_confidence`, `columns: list[ColumnProfile]`, `has_geometry`, `crs`, `row_count_est`, `sale_signal`, `numbered_groups: list[GroupProfile]`, `latlon_cols`, `key_prefix_rel` (optional).
 - **`ColumnProfile`**: `source_name`, `dtype`, `null_pct`, `cardinality`, `cardinality_ratio`, `samples`.
-- **`ColumnMapping`**: `source_col`, `canonical`, `confidence`, `reason`, `dtype` (or `None`/`unmapped`).
+- **`ColumnMapping`**: `source_col`, `canonical`, `confidence`, `reason`, `dtype` (or `None`/`unmapped`), `coercion` (optional, e.g. `asint` for a strong-name/dtype-mismatch case).
+- A corpus-level **`CorpusProfile`** (the orchestrator's view across files) carries the `missing_target` flag and its cause (`non_disclosure` | `geometry_only` | `none`).
 
 These contracts let the Mapper be unit-tested in isolation against the Guilford answer key without touching disk.
 
@@ -100,7 +108,13 @@ These contracts let the Mapper be unit-tested in isolation against the Guilford 
 
 **Group detection.** The Profiler detects **numbered repeated-group columns** — columns matching `^(?P<base>.*?)(?P<n>\d+)$` that form a group of size ≥ K (default 3), e.g. `TYPE1..8`, `CODE1..8`, `SALEPR1..3`. Each group is recorded once (`base`, member count, member dtypes) so downstream stages can treat it as a unit rather than as N independent columns. This keeps the Berks commercial file (232 cols, mostly such groups) from producing 200 lines of noise.
 
-**Sale-signal detection.** Per file, the Profiler computes a `sale_signal`: present when the file has (a price-like column AND a date-like column) **or** a numbered sale-history group (`SALEPR*`/`SALEMTH*`/`SALEYR*` or similar). This is what lets role assignment recognize sales that live *inside* the parcel/CAMA record rather than in a dedicated file.
+**Sale-signal detection.** Per file, the Profiler computes a `sale_signal`: present when the file has (a price-like column AND a date-like column) **or** a numbered sale-history group (`SALEPR*`/`SALEMTH*`/`SALEYR*` or similar). This is what lets role assignment recognize sales that live *inside* the parcel/CAMA record rather than in a dedicated file. A file may also be a **thin** sales source — only `key` + price + date + a couple of sparse characteristics (the Puerto Rico CSV: `catastro,parcel,salesamt,salesdt,bedrooms,bathrooms`); the signal fires the same way.
+
+**Missing-target detection.** After profiling all files, the Profiler computes a corpus-level flag: is there **any** `sale_price`/`sale_date` signal anywhere across the inputs? If not, the jurisdiction is **not modelable from this data alone** — the common case for California and other *non-disclosure* states (LA County's assessor roll has rich characteristics and assessed values but no sale price by law), and also for portals that publish only geometry + zoning (Puerto Rico's public layers). This flag drives a loud top-level diagnostic in the output (see Stage 3). It is distinct from "rich vs sparse": LA is rich-but-no-target; PR public is sparse-and-no-target — both trip it.
+
+**Key-prefix detection.** When two key-like columns are present and one is consistently a truncation/prefix of the other (e.g. PR `parcel` = `catastro` with its trailing segment removed), the Profiler records the relationship and the per-column null rates. The **more-populated** column is preferred as the primary `key`; the other becomes `key2`. (PR has rows with an empty `catastro` but a present `parcel`, so the join key must be chosen by population, not by which looks more granular.)
+
+**Lat/lon as columns.** If a non-geometry table carries latitude/longitude columns (LA's `CENTER_LAT`/`CENTER_LON`), the Profiler records them so the Assembler can map `latitude`/`longitude` and compute `locality.center` even without a geometry layer.
 
 **Role assignment** (filename pattern + column signature; signature wins on conflict):
 - has `geometry` → **geo**; the geo file whose handle/name looks like parcels → **geo_parcels** (required by the pipeline).
@@ -121,21 +135,25 @@ These contracts let the Mapper be unit-tested in isolation against the Guilford 
 
 For each source column, produce a `ColumnMapping`:
 
-1. **Normalize** source name: lowercase, strip, collapse separators.
+1. **Normalize** source name: lowercase, strip, **split camelCase** (`SQFTmain` → `sqft main`, `YearBuilt` → `year built`, `RollImpValue` → `roll imp value`), and collapse separators. CamelCase splitting matters because naming conventions vary widely across vendors (`UPPER_SNAKE`, `UPPERCASE`, `lower_snake`, `CamelCase` all appear in the five sampled jurisdictions).
 2. **Candidate scoring** against every canonical field in `data_dictionary.json`, taking the max of:
-   - Exact / normalized-name match → 1.0.
+   - Exact / normalized-name match → 1.0. (Carries near-canonical portals like Philadelphia almost entirely.)
    - Alias-table hit → 0.95.
    - Fuzzy similarity (rapidfuzz token-set ratio if available, else stdlib `difflib`) against canonical name **and** dictionary `name`/`description` text → scaled 0–0.85.
-3. **Dtype sanity gate.** Penalize candidates whose expected dictionary type is incompatible with the profiled source dtype (e.g. free text → numeric canonical).
+3. **Dtype sanity gate.** Penalize *weak-name* candidates whose expected dictionary type is incompatible with the profiled source dtype (e.g. free text → numeric canonical). **A strong name match (≥ ~0.9) overrides a dtype mismatch and emits a coercion** rather than being penalized away — e.g. Philadelphia/LA `year_built` typed `String` still maps to `bldg_year_built` with an `asint` coercion; an Integer `pin` still maps to `key` coerced to `string`. The dtype gate filters fuzzy noise; it never vetoes a confident name match.
 4. **Decision.** Best candidate above the confidence threshold (default 0.6) wins. Sub-threshold/tie bests are left **unmapped** and surfaced in a `__unmapped` comment block (source column + top suggestion).
 5. **One-to-one guard.** Each canonical is claimed once per file by its highest-confidence source column; losers fall to unmapped.
 
 **Annotation.** Active mappings below ~0.9 get an inline confidence note via a sibling `__comment`. Keys (`key`/`key2`) are special-cased to always coerce to `string`.
 
-**Alias table.** `canonical_aliases.json` maps canonical → list of known source tokens. Seeded three ways:
-- A hand-curated core set, including the iasWorld/Tyler-style synonyms Berks surfaced (`sfla`→`bldg_area_finished_sqft`, `yrblt`→`bldg_year_built`, `phycond`→`bldg_condition_*`, `fullbaths`/`halfbaths`→`bldg_rooms_bath_full`/`_half`, `parid`/`pin`/`propid`→`key`, `saledt`→`sale_date`, `luc`/`landuse`→`land_class`, etc.).
+**Alias table.** `canonical_aliases.json` maps canonical → list of known source tokens. It is **language-extensible** — tokens are not assumed to be English. Seeded three ways:
+- A hand-curated core set spanning vendors and languages:
+  - iasWorld/Tyler (Berks): `sfla`→`bldg_area_finished_sqft`, `yrblt`→`bldg_year_built`, `phycond`→`bldg_condition_*`, `fullbaths`/`halfbaths`→`bldg_rooms_bath_full`/`_half`, `parid`/`pin`/`propid`→`key`, `saledt`→`sale_date`, `luc`/`landuse`→`land_class`.
+  - OPA/near-canonical (Philadelphia): `total_livable_area`→`bldg_area_finished_sqft`, `total_area`→`land_area_sqft`, `market_value`→`assr_market_value`, `exterior_condition`/`interior_condition`→`bldg_condition_*`, `quality_grade`→`bldg_quality_*`.
+  - CamelCase assessor (LA): `sqftmain`→`bldg_area_finished_sqft`, `roll_landvalue`→`assr_land_value`, `roll_impvalue`→`assr_impr_value`, `usetype`/`usecode`→`land_class`, `ain`→`key`.
+  - **Spanish** (Puerto Rico): `num_catastro`/`catastro`→`key`, `barrio`→`neighborhood`, `municipio`→`city`, `cali`→`zoning`, `clasi`→`land_class`, `descrip`→`zoning_desc`, `cuerdas`→`land_area` (see unit table in Stage 3).
 - A **dev-only miner** (in `aliases.py`) that reads existing `notebooks/pipeline/data/*/in/settings.json`, extracts real `load` source→canonical pairs, and emits alias candidates.
-- **Open-data portal schema harvesting** (dev-only): a helper that, given an ArcGIS Hub / DCAT catalog or a GeoServices REST layer URL, pulls field names (`?f=json`) to grow the alias corpus from real assessor schemas without downloading bulk data. Berks County (`opendata.berkspa.gov`) is the first such source.
+- **Open-data portal schema harvesting** (dev-only): a helper that, given an ArcGIS Hub / DCAT catalog, a GeoServices REST layer URL, or a Socrata catalog, pulls field names (`?f=json` etc.) to grow the alias corpus from real assessor schemas without downloading bulk data. Sources sampled so far: Berks (`opendata.berkspa.gov`), Puerto Rico (`sigejp.pr.gov`), Philadelphia (`data-phl.opendata.arcgis.com`), LA County (`data.lacounty.gov`).
 
 None of these run at generate-time — they refresh the JSON during development.
 
@@ -147,10 +165,10 @@ Builds the settings dict section by section. Every inferred/guessed value carrie
 
 | Section | Population | Confidence |
 |---|---|---|
-| `locality` | `slug` from dir name (override via flag); `state`/`county` parsed from slug when it matches `xx-yy-name`; `units` default `imperial`; `center` from geo_parcels centroid; `name` = `__comment` stub. | Mostly derived |
+| `locality` | `slug` from dir name (override via flag); `state`/`county` parsed from slug when it matches `xx-yy-name` (handles non-state codes like `pr`); `units` default `imperial`; `center` from geo_parcels centroid, else from mean of lat/lon columns when no geometry exists; `name` = `__comment` stub. | Mostly derived |
 | `data.load.<handle>` | Profiler+Mapper output: `filename`, `dupes` (`auto` for geo/supplemental, `$$ref.dupes_universe`/`_sales` for parcels/sales), `load` (mapped columns + dtypes); unmapped columns in a `__unmapped` block, with numbered groups collapsed to one summary line each (`"__unmapped_group_TYPE": "TYPE1..8 — 8 cols, repeated sub-area group, unmapped"`). | Core deliverable |
 | `data.load.<sales>` (embedded) | For a dual-role file, a **second** `data.load` entry pointing at the same `filename` under a `sales` handle, mapping `key` + the current-sale columns (`PRICE`→`sale_price`, `SALEDT`→`sale_date`, `BOOK`/`PAGE`→`deed_*`). | Best-effort |
-| `data.load.*.calc` | Pattern-triggered only: acres column present → `land_area_sqft` calc; build `key_sale` on the sales entry; `valid_sale`/`vacant_sale` emitted as `__comment` stubs. | Best-effort + stubs |
+| `data.load.*.calc` | Pattern-triggered only: a land-area column in a non-canonical unit → conversion calc via the **unit table** (see below); build `key_sale` on the sales entry; key-prefix derivation calc when applicable (see below); `valid_sale`/`vacant_sale` emitted as `__comment` stubs. | Best-effort + stubs |
 | `data.process.merge` | `universe` = parcels + supplemental handles; `sales` = sales handle. | Derived |
 | `data.process.enrich.geometry` | List of geo handles (minus geo_parcels). `distances`/`census`/`streets`/`overture` emitted **disabled** with example structure. | Stub-on, off by default |
 | `data.process.fill` | Auto-bucketed from `data_dictionary` type/groups: numerics → `median_impr`/`zero_vacant`, categoricals → `mode_impr`/`none_vacant`, location fields → `unknown`. Only mapped fields. | Heuristic defaults |
@@ -173,6 +191,32 @@ When the Profiler marks the parcels file dual-role, the Assembler emits a separa
 ### Numbered repeated-group columns
 
 Numbered groups detected by the Profiler are handled as units: if the group's base name maps to a canonical, the first/representative member is mapped and the rest noted; otherwise the whole group collapses to a single `__unmapped_group_<base>` summary comment. This is what keeps very wide CAMA files (e.g. Berks commercial, 232 cols) readable in the output.
+
+### Unit-conversion table
+
+A small, extensible table maps source area/length units to OpenAVMKit canonicals and the multiplier to reach the locality's unit system. When the Mapper sees a land-area column whose name/units imply a non-canonical unit, the Assembler emits the matching `calc`:
+
+| Source unit | → imperial (`land_area_sqft`) | → metric (`land_area_sqm`) |
+|---|---|---|
+| acres | `["*", <col>, 43560]` | `["*", <col>, 4046.86]` |
+| hectares | `["*", <col>, 107639]` | `["*", <col>, 10000]` |
+| **cuerdas** (PR) | `["*", <col>, 42306.96]` | `["*", <col>, 3930.40]` |
+| sqm ↔ sqft | `["/", <col>, 0.092903]` | (already canonical) |
+
+The table is data, not code — new units (e.g. another locale's customary unit) are added by extending it. This generalizes the single acres→sqft trigger; cuerdas is the first non-US-customary entry.
+
+### Key-prefix derivation
+
+When the Profiler flags a key-prefix relationship (PR `parcel` = truncated `catastro`), the Assembler maps the more-populated column to `key`, the other to `key2`, and — if the granular column is the populated one but the join target is the truncation — optionally emits a `substr`/`split_before` calc to derive the parcel-level key. All dashed/segmented keys are loaded as `string` to preserve dashes and leading zeros.
+
+### Missing modeling target — loud diagnostic
+
+When the Profiler's **missing-target flag** is set (no `sale_price`/`sale_date` anywhere), the Assembler still emits a structurally valid `settings.json` but prepends a prominent top-level `__warning` block and prints it to the console summary, distinguishing the two causes:
+
+- **Non-disclosure jurisdiction** (rich characteristics + assessed values, no sale price — e.g. California/LA, and other non-disclosure states): "This data has no sale price. <state> appears to be a non-disclosure jurisdiction; you must supply sales (price + date keyed on parcel) from another source before modeling. Assessed values are present and usable as an `assessor` baseline / `pass_through` target."
+- **Geometry/zoning-only** (sparse, no target — e.g. PR public layers): "Only spatial/zoning layers were found; no characteristics or sales. Supply a sales file and a characteristics source to model."
+
+This prevents the generator from emitting a confident-looking file that can never train a model. The `assessor` value, when present, is still wired as a usable baseline.
 
 ## Interfaces
 
@@ -212,15 +256,20 @@ Returns the dict so notebook users can inspect/tweak before writing. The CLI is 
 
 - File that fails to read → skipped with a `__comment`; generation continues.
 - Missing required role (no parcels / no geo_parcels) → still emit, loud top-level `__comment`.
-- Unparseable dates / ambiguous dtypes → plain rename + `__comment`.
-- Missing optional deps (`rapidfuzz`, geo libs for centroid) → degrade gracefully (stdlib fuzzy; skip `center` with a comment).
+- Missing modeling target (no `sale_price`/`sale_date` anywhere) → still emit, loud top-level `__warning` distinguishing non-disclosure vs geometry-only (see Stage 3).
+- Unparseable dates / ambiguous dtypes → plain rename + `__comment`. Strong-name matches with dtype mismatch → mapped with a coercion (Stage 2).
+- Missing optional deps (`rapidfuzz`, geo libs for centroid) → degrade gracefully (stdlib fuzzy; centroid from lat/lon columns, else skip `center` with a comment).
 
 ## Testing
 
 - **Mapper unit tests against the Guilford answer key.** `tests/data/nc-guilford/raw/settings.json` holds real `load` mappings; assert the engine recovers `HEATED_AREA→bldg_area_finished_sqft`, `GDV_REID→key`, etc., above threshold. Highest-value test.
 - **Profiler tests** on tiny synthetic CSV/parquet fixtures: role assignment, dtype inference, date-format detection, geometry detection, numbered-group detection, sale-signal detection.
-- **Berks-shaped fixture test.** A small synthetic single-wide-file fixture (embedded current sale + a numbered sale-history group + competing CAMA-style variant) asserting: dual-role detection produces both a parcels and a sales `data.load` entry, numbered groups collapse to summary comments, and the history-melt `__comment` is emitted. Guards against regressing the second jurisdiction shape.
-- **Assembler tests**: given hand-built `FileProfile`/`ColumnMapping` lists, assert the emitted dict has required keys, valid structure, and `__comment` stubs where expected.
+- **Berks-shaped fixture test.** A small synthetic single-wide-file fixture (embedded current sale + a numbered sale-history group + competing CAMA-style variant) asserting: dual-role detection produces both a parcels and a sales `data.load` entry, numbered groups collapse to summary comments, and the history-melt `__comment` is emitted. Guards against regressing the wide-embedded shape.
+- **Per-shape fixture tests** for the remaining sampled jurisdictions:
+  - *camelCase + missing-target* (LA-style): `SQFTmain`/`YearBuilt` map correctly via camelCase normalization; absence of any sale signal trips the non-disclosure `__warning`.
+  - *Spanish + units + key-prefix* (PR-style): `barrio`/`municipio`/`num_catastro` map via the language-extensible aliases; `cuerdas` triggers the unit-conversion calc; `parcel` (truncated) vs `catastro` resolves by population to `key`/`key2`.
+  - *near-canonical + dtype coercion* (Philadelphia-style): exact-match tier maps the bulk; `year_built` typed `String` still maps with an `asint` coercion.
+- **Assembler tests**: given hand-built `FileProfile`/`ColumnMapping` lists, assert the emitted dict has required keys, valid structure, and `__comment`/`__warning` stubs where expected.
 - **End-to-end**: run on a small fixture dir; assert the output **loads through `load_settings()`** (the real preprocessor) without error.
 - Location: `tests/test_settings_generator.py`, with small fixtures under `tests/data/` (large gitignored data not required).
 
@@ -230,4 +279,6 @@ Returns the dict so notebook users can inspect/tweak before writing. The CLI is 
 - The alias table will grow; the miner may eventually run across all bundled localities and a curated list of open-data portals automatically.
 - Role heuristics may need per-jurisdiction hint overrides later (deferred; not in this iteration).
 - **Automatic wide→long sale-history melt** is deferred to a v2. v1 wires the current sale and documents the history columns.
-- More portals should be sampled to confirm v1 covers the common shapes before locking heuristics (Berks is jurisdiction #2 of an intended several).
+- **Metric units** are designed-for (unit table + `_sqm`/`_m` canonicals) but not yet validated against a live metric portal; sample a Canadian/EU jurisdiction when convenient.
+- **Key-prefix derivation** is the most heuristic-heavy piece; if it proves brittle across jurisdictions, fall back to emitting both keys unmodified with a `__comment` rather than a derivation calc.
+- Five jurisdictions sampled (Guilford, Berks, Puerto Rico, Philadelphia, LA County) — deemed sufficient coverage of naming / sales-layout / file-structure axes to lock v1 heuristics.
