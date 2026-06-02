@@ -4,6 +4,17 @@ from __future__ import annotations
 
 import re
 
+try:
+    from rapidfuzz import fuzz as _rf_fuzz   # optional, faster/better
+    def _ratio(a: str, b: str) -> float:
+        return _rf_fuzz.token_set_ratio(a, b) / 100.0
+except Exception:   # pragma: no cover - fallback path
+    import difflib
+    def _ratio(a: str, b: str) -> float:
+        return difflib.SequenceMatcher(None, a, b).ratio()
+
+_FUZZY_CEILING = 0.85
+
 # Pass 1: 2+ consecutive uppercase letters directly followed by lowercase
 # (e.g. "SQFTmain" -> "SQFT_main").  Must run before the other patterns.
 _ALLCAPS_LOWER = re.compile(r"([A-Z]{2,})([a-z])")
@@ -43,3 +54,51 @@ def normalize_name(name: str) -> str:
     s = s.lower()
     s = _NON_ALNUM.sub("_", s)
     return s.strip("_")
+
+
+def score_candidates(
+    source_col: str, data_dictionary: dict, alias_lookup: dict[str, str]
+) -> list[tuple[str, float, str]]:
+    """Score a source column against every canonical field.
+
+    Parameters
+    ----------
+    source_col : str
+        Raw source column name.
+    data_dictionary : dict
+        Canonical field registry (canonical -> {name, type, ...}).
+    alias_lookup : dict[str, str]
+        token -> canonical (from `aliases.build_alias_lookup`).
+
+    Returns
+    -------
+    list[tuple[str, float, str]]
+        (canonical, score, reason) sorted by score descending.
+    """
+    norm = normalize_name(source_col)
+    scored: dict[str, tuple[float, str]] = {}
+
+    def consider(canonical: str, score: float, reason: str) -> None:
+        if canonical not in scored or score > scored[canonical][0]:
+            scored[canonical] = (score, reason)
+
+    # exact normalized-name match
+    if norm in data_dictionary:
+        consider(norm, 1.0, "exact-name")
+
+    # alias-table hit
+    if norm in alias_lookup:
+        consider(alias_lookup[norm], 0.95, "alias")
+
+    # fuzzy against canonical name + dictionary name/description text
+    for canonical, entry in data_dictionary.items():
+        score = min(_ratio(norm, normalize_name(canonical)), 1.0)
+        score = max(score, _ratio(norm, normalize_name(str(entry.get("name", "")))))
+        score = min(score, 1.0) * _FUZZY_CEILING
+        if score > 0:
+            consider(canonical, round(score, 4), "fuzzy")
+
+    return sorted(
+        [(c, s, r) for c, (s, r) in scored.items()],
+        key=lambda t: t[1], reverse=True,
+    )

@@ -68,3 +68,34 @@ def test_normalize_name_handles_all_conventions():
     # dashes/spaces collapse to single underscore
     assert mapper_mod.normalize_name("num catastro") == "num_catastro"
     assert mapper_mod.normalize_name("center-lat") == "center_lat"
+
+
+def _dd_min():
+    # minimal data-dictionary slice for scoring tests
+    return {
+        "bldg_area_finished_sqft": {"name": "Building finished area in square feet", "type": "number"},
+        "sale_price": {"name": "Sale price", "type": "number"},
+        "neighborhood": {"name": "Neighborhood", "type": "string"},
+        "key": {"name": "Primary key", "type": "string"},
+    }
+
+
+def test_score_candidates_exact_and_alias_and_fuzzy():
+    dd = _dd_min()
+    lookup = {"heated_area": "bldg_area_finished_sqft", "barrio": "neighborhood"}
+
+    # exact normalized-name match -> 1.0
+    best = mapper_mod.score_candidates("sale_price", dd, lookup)[0]
+    assert best[0] == "sale_price" and best[1] == 1.0
+
+    # alias hit -> 0.95
+    best = mapper_mod.score_candidates("HEATED_AREA", dd, lookup)[0]
+    assert best[0] == "bldg_area_finished_sqft" and best[1] == 0.95
+
+    # spanish alias hit
+    best = mapper_mod.score_candidates("Barrio", dd, lookup)[0]
+    assert best[0] == "neighborhood"
+
+    # fuzzy against name/description -> between 0 and 0.85
+    best = mapper_mod.score_candidates("neighborhd", dd, lookup)[0]
+    assert best[0] == "neighborhood" and 0.0 < best[1] <= 0.85
