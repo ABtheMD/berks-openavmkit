@@ -11,6 +11,8 @@ from __future__ import annotations
 import importlib.resources
 import json
 
+from openavmkit.settings_gen.mapper import normalize_name
+
 
 def load_aliases() -> dict[str, list[str]]:
     """Load the canonical alias table (canonical -> list of source tokens).
@@ -45,5 +47,5 @@ def build_alias_lookup(table: dict[str, list[str]]) -> dict[str, str]:
     lookup: dict[str, str] = {}
     for canonical, tokens in table.items():
         for token in tokens:
-            lookup.setdefault(token, canonical)
+            lookup.setdefault(normalize_name(token), canonical)
     return lookup

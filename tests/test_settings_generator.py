@@ -50,7 +50,7 @@ def test_load_aliases_returns_canonical_to_tokens():
     assert "sfla" in table["bldg_area_finished_sqft"]
     # Spanish + camelCase coverage
     assert "barrio" in table["neighborhood"]
-    assert "sqftmain" in table["bldg_area_finished_sqft"]
+    assert "sqft_main" in table["bldg_area_finished_sqft"]
 
 
 def test_build_alias_lookup_inverts_table():
