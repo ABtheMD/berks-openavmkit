@@ -55,3 +55,20 @@ def test_build_alias_lookup_inverts_table():
     assert lookup["parid"] == "key"
     assert lookup["pin"] == "key"
     assert lookup["salesamt"] == "sale_price"
+
+
+from openavmkit.settings_gen import mapper as mapper_mod
+
+
+def test_normalize_name_handles_all_conventions():
+    assert mapper_mod.normalize_name("HEATED_AREA") == "heated_area"
+    assert mapper_mod.normalize_name("  SALE_DATE  ") == "sale_date"
+    # camelCase splitting
+    assert mapper_mod.normalize_name("SQFTmain") == "sqft_main"
+    assert mapper_mod.normalize_name("YearBuilt") == "year_built"
+    assert mapper_mod.normalize_name("Roll_ImpValue") == "roll_imp_value"
+    # spanish stays intact, lowercased
+    assert mapper_mod.normalize_name("Municipio") == "municipio"
+    # dashes/spaces collapse to single underscore
+    assert mapper_mod.normalize_name("num catastro") == "num_catastro"
+    assert mapper_mod.normalize_name("center-lat") == "center_lat"
