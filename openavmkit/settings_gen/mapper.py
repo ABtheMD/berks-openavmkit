@@ -112,7 +112,7 @@ def score_candidates(
 
 # Canonical data-dictionary type -> the load dtype string the pipeline expects.
 _DD_TYPE_TO_LOAD_DTYPE = {
-    "string": "string",
+    "string": None,        # plain rename; no coercion needed for string fields
     "number": "float",
     "percent": "float",
     "boolean": None,      # left as plain rename; field_classification normalizes booleans

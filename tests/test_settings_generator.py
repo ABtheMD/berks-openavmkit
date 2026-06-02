@@ -374,3 +374,63 @@ def test_generate_settings_end_to_end_loads(tmp_path):
     raw = _json.loads(out.read_text())
     assert "parcels" in raw["data"]["load"]
     assert any("sale" in h for h in raw["data"]["load"])
+
+
+def test_shape_berks_embedded_and_groups(tmp_path):
+    (tmp_path / "cama.csv").write_text(
+        "PARID,SFLA,YRBLT,PRICE,SALEDT,SALEPR1,SALEPR2,SALEPR3,TYPE1,TYPE2,TYPE3\n"
+        "1,1500,1990,200000,2025-01-01,200000,180000,150000,A,B,C\n"
+        "2,1800,2001,250000,2025-02-01,250000,240000,230000,A,B,C\n"
+        "3,2000,2010,300000,2025-03-01,300000,290000,280000,A,B,C\n"
+    )
+    settings = gen.generate_settings(str(tmp_path), slug="us-pa-test", write=False)
+    load = settings["data"]["load"]
+    assert "cama" in load
+    # dual-role produced a sales entry
+    assert "cama_sales" in load
+    assert "sale_price" in load["cama_sales"]["load"]
+    # numbered groups collapsed
+    assert any(k.startswith("__unmapped_group_") for k in load["cama"])
+
+
+def test_shape_la_non_disclosure(tmp_path):
+    (tmp_path / "parcels.csv").write_text(
+        "AIN,SQFTmain,YearBuilt,Roll_LandValue,Roll_ImpValue\n"
+        "1,1500,1990,50000,150000\n2,1800,2001,60000,180000\n3,2000,2010,70000,210000\n"
+    )
+    settings = gen.generate_settings(str(tmp_path), slug="us-ca-test", write=False)
+    assert "__warning" in settings
+    assert "non-disclosure" in settings["__warning"].lower()
+    # camelCase still mapped
+    load = settings["data"]["load"]["parcels"]["load"]
+    assert "bldg_area_finished_sqft" in load     # SQFTmain
+    assert "bldg_year_built" in load             # YearBuilt
+
+
+def test_shape_pr_spanish_units_keyprefix(tmp_path):
+    (tmp_path / "sales.csv").write_text(
+        "catastro,parcel,salesamt,salesdt\n"
+        "143-087-733-13-000,143-087-733-13,80000,2025-09-24\n"
+        "126-044-024-10-001,126-044-024-10,104000,2025-10-17\n"
+        "017-044-545-58-000,017-044-545-58,525000,2025-10-22\n"
+    )
+    (tmp_path / "calificacion.csv").write_text(
+        "num_catastro,barrio,municipio,cali,cuerdas\n"
+        "143-087-733-13-000,Sabana,Bayamon,R1,2.5\n"
+        "126-044-024-10-001,Pueblo,Ponce,C1,1.0\n"
+        "017-044-545-58-000,Playa,Loiza,R2,3.0\n"
+    )
+    settings = gen.generate_settings(str(tmp_path), slug="pr-test", write=False)
+    cal = settings["data"]["load"]["calificacion"]["load"]
+    assert cal["neighborhood"] == "barrio"       # plain rename (string)
+    assert cal["city"] == "municipio"
+
+
+def test_shape_philadelphia_dtype_coercion(tmp_path):
+    (tmp_path / "opa.csv").write_text(
+        "parcel_number,sale_price,sale_date,total_livable_area,year_built\n"
+        "1,200000,2025-01-01,1500,1990\n2,300000,2025-02-01,2000,2001\n3,450000,2025-03-01,2600,2010\n"
+    )
+    settings = gen.generate_settings(str(tmp_path), slug="us-pa-phila-test", write=False)
+    load = settings["data"]["load"]["opa"]["load"]
+    assert "sale_price" in load and "bldg_area_finished_sqft" in load
