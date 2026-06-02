@@ -32,3 +32,26 @@ def test_contracts_instantiate():
     assert corpus.files[0].handle == "parcels"
     assert mapping.canonical == "bldg_area_finished_sqft"
     assert corpus.missing_target_cause == "none"
+
+
+from openavmkit.settings_gen import aliases as alias_mod
+
+
+def test_load_aliases_returns_canonical_to_tokens():
+    table = alias_mod.load_aliases()
+    # canonical -> list of normalized source tokens
+    assert isinstance(table, dict)
+    assert "bldg_area_finished_sqft" in table
+    assert "heated_area" in table["bldg_area_finished_sqft"]
+    assert "sfla" in table["bldg_area_finished_sqft"]
+    # Spanish + camelCase coverage
+    assert "barrio" in table["neighborhood"]
+    assert "sqftmain" in table["bldg_area_finished_sqft"]
+
+
+def test_build_alias_lookup_inverts_table():
+    table = {"key": ["parid", "pin"], "sale_price": ["salesamt"]}
+    lookup = alias_mod.build_alias_lookup(table)
+    assert lookup["parid"] == "key"
+    assert lookup["pin"] == "key"
+    assert lookup["salesamt"] == "sale_price"
