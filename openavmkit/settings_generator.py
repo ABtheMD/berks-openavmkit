@@ -83,8 +83,11 @@ def build_data_load_entry(
     dict
         The data.load entry.
     """
-    dupes = "auto" if profile.role in ("geo", "geo_parcels", "supplemental") else (
-        "$$ref.dupes_sales" if profile.role == "sales" else "$$ref.dupes_universe"
+    is_geo_role = profile.role in ("geo", "geo_parcels")
+    is_non_sale_role = profile.role in ("geo", "geo_parcels", "supplemental")
+    dupes: object = "auto" if is_non_sale_role else (
+        "$$ref.dupes_sales" if profile.role == "sales"
+        else "$$ref.dupes_universe"
     )
     load: dict = {}
     unmapped: list[str] = []
@@ -92,13 +95,28 @@ def build_data_load_entry(
         if m.canonical is None:
             unmapped.append(m.source_col)
             continue
+        # FIX D: drop sale-only fields from geo/supplemental roles
+        if is_non_sale_role and m.canonical in _SALE_ONLY_CANONICALS:
+            continue
         if m.dtype:
             load[m.canonical] = [m.source_col, m.dtype]
         else:
             load[m.canonical] = m.source_col
+
+    # FIX B: geo roles de-dup on key when key is present
+    if is_geo_role and "key" in load:
+        dupes = {"subset": ["key"], "sort_by": [["key", "asc"]], "drop": True}
+
     entry: dict = {"filename": filename, "dupes": dupes, "load": load}
     if unmapped:
         entry["__unmapped"] = ", ".join(unmapped)
+
+    # FIX A: attach required calc block for sales role
+    if profile.role == "sales":
+        calc = _sales_calc(load)
+        if calc:
+            entry["calc"] = calc
+
     return entry
 
 
@@ -201,6 +219,44 @@ def collapse_unmapped_groups(
 
 _NEVER_FILL = {"key", "key2", "geometry", "sale_price", "sale_date"}
 
+_SALE_ONLY_CANONICALS = {
+    "sale_price", "sale_date", "key_sale", "valid_sale", "vacant_sale",
+    "deed_book", "deed_page", "deed_book_and_page",
+}
+
+
+def _sales_calc(load: dict) -> dict:
+    """Calc block for a sales entry.
+
+    The pipeline requires ``key_sale``, ``valid_sale``, and ``vacant_sale``.
+    Sensible defaults derived from the mapped sale fields.
+
+    Parameters
+    ----------
+    load : dict
+        The ``load`` dict already built for the entry.
+
+    Returns
+    -------
+    dict
+        Calc expressions; may be empty when sale fields are absent.
+    """
+    calc: dict = {}
+    if "key" in load and "sale_date" in load:
+        calc["key_sale"] = [
+            "join",
+            ["values", "key", ["asstr", "sale_date"]],
+            "str:---",
+        ]
+    if "sale_price" in load:
+        calc["valid_sale"] = ["?", [">", "sale_price", 0]]
+        calc["__comment_vacant_sale"] = (
+            "Default assumes no vacant sales; refine per jurisdiction."
+        )
+        calc["vacant_sale"] = ["?", [">", "sale_price", 99999999999]]
+    return calc
+
+
 _BIG_FIVE = [
     "bldg_area_finished_sqft", "land_area_sqft", "bldg_age_years",
     "bldg_quality_num", "bldg_condition_num",
@@ -233,6 +289,9 @@ def build_fill(mapped_canon: set, dd: dict) -> dict:
         if canon in _NEVER_FILL:
             continue
         entry = dd.get(canon, {})
+        # FIX C: skip sale-group fields (e.g. sale_year, sale_month)
+        if "sale" in entry.get("groups", []):
+            continue
         ftype = entry.get("type", "string")
         groups = entry.get("groups", [])
         if ftype in ("number", "percent"):
@@ -427,7 +486,7 @@ def build_embedded_sales_entry(
             load[m.canonical] = (
                 [m.source_col, m.dtype] if m.dtype else m.source_col
             )
-    return {
+    entry: dict = {
         "filename": filename,
         "dupes": "$$ref.dupes_sales",
         "load": load,
@@ -435,6 +494,10 @@ def build_embedded_sales_entry(
             "Embedded sales: derived from the same file as parcels."
         ),
     }
+    calc = _sales_calc(load)
+    if calc:
+        entry["calc"] = calc
+    return entry
 
 
 def _drop_from_unmapped(entry: dict, cols: list) -> None:

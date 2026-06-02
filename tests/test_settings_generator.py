@@ -658,3 +658,50 @@ def test_center_rejects_out_of_range_latlon():
         files=[f], missing_target=True, missing_target_cause="geometry_only"
     )
     assert gen._compute_center(corpus) is None
+
+
+def test_sales_entry_emits_required_calc():
+    cols = [
+        ColumnMapping("PARID", "key", 0.95, "alias", "string", None),
+        ColumnMapping("PRICE", "sale_price", 0.95, "alias", "float", None),
+        ColumnMapping("SALEDT", "sale_date", 0.95, "alias", "datetime", None),
+    ]
+    entry = gen.build_embedded_sales_entry(cols, filename="cama.csv")
+    calc = entry.get("calc", {})
+    assert "key_sale" in calc and "valid_sale" in calc and "vacant_sale" in calc
+
+
+def test_geo_dupes_on_key():
+    fp = _fp("geo_parcels", [("PROPID", "string"), ("NAME", "string")], has_geom=True)
+    fp.role = "geo_parcels"
+    cols = [ColumnMapping("PROPID", "key", 0.95, "alias", "string", None),
+            ColumnMapping("NAME", None, 0.1, "unmapped", None, None)]
+    entry = gen.build_data_load_entry(fp, cols, filename="geo/parcels.geoparquet")
+    assert entry["dupes"] == {
+        "subset": ["key"], "sort_by": [["key", "asc"]], "drop": True
+    }
+
+
+def test_build_fill_excludes_sale_group():
+    dd = {
+        "sale_year": {"type": "number", "groups": ["sale"]},
+        "bldg_area_finished_sqft": {"type": "number"},
+    }
+    fill = gen.build_fill({"sale_year", "bldg_area_finished_sqft"}, dd)
+    assert all("sale_year" not in v for v in fill.values())
+
+
+def test_geo_entry_drops_sale_fields():
+    fp = _fp(
+        "geo_parcels",
+        [("PROPID", "string"), ("DEEDAMOUNT", "float")],
+        has_geom=True,
+    )
+    fp.role = "geo_parcels"
+    cols = [
+        ColumnMapping("PROPID", "key", 0.95, "alias", "string", None),
+        ColumnMapping("DEEDAMOUNT", "sale_price", 0.9, "alias", "float", None),
+    ]
+    entry = gen.build_data_load_entry(fp, cols, filename="geo/parcels.geoparquet")
+    assert "sale_price" not in entry["load"]
+    assert "key" in entry["load"]
