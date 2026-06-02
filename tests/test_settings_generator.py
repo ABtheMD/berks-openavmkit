@@ -521,3 +521,74 @@ def test_keyprefix_sets_key_and_key2(tmp_path):
         return v[0] if isinstance(v, list) else v
 
     assert {_name(load["key"]), _name(load["key2"])} == {"catastro", "parcel"}
+
+
+def test_build_fill_buckets_by_type():
+    dd = {
+        "bldg_area_finished_sqft": {"type": "number"},
+        "neighborhood": {"type": "string", "groups": ["location"]},
+        "bldg_style": {"type": "string"},
+        "key": {"type": "string"},
+    }
+    mapped = {"bldg_area_finished_sqft", "neighborhood", "bldg_style", "key"}
+    fill = gen.build_fill(mapped, dd)
+    assert "bldg_area_finished_sqft" in fill.get("median_impr", [])
+    assert "neighborhood" in fill.get("unknown", [])
+    assert "bldg_style" in fill.get("mode_impr", [])
+    assert all("key" not in v for v in fill.values())
+
+
+def test_build_field_classification_by_group_and_type():
+    dd = {
+        "land_area_sqft": {"type": "number", "groups": ["land"]},
+        "bldg_area_finished_sqft": {"type": "number", "groups": ["impr"]},
+        "zoning": {"type": "string", "groups": ["land"]},
+    }
+    mapped = {"land_area_sqft", "bldg_area_finished_sqft", "zoning"}
+    fc = gen.build_field_classification(mapped, dd)
+    land = fc.get("+land", fc.get("land", {}))
+    impr = fc.get("+impr", fc.get("impr", {}))
+    assert "land_area_sqft" in land.get("+numeric", land.get("numeric", []))
+    assert "zoning" in land.get("+categorical", land.get("categorical", []))
+    assert "bldg_area_finished_sqft" in impr.get(
+        "+numeric", impr.get("numeric", [])
+    )
+
+
+def test_build_enrich_geometry_lists_geo_handles():
+    geo_p = _fp("geo_parcels", [("KEY", "string")], has_geom=True)
+    geo_p.role = "geo_parcels"
+    nbhd = _fp("neighborhoods", [("NAME", "string")], has_geom=True)
+    nbhd.role = "geo"
+    corpus = CorpusProfile(
+        files=[geo_p, nbhd],
+        missing_target=False,
+        missing_target_cause="none",
+    )
+    geoms = gen.build_enrich_geometry(corpus)
+    assert "neighborhoods" in geoms
+    assert "geo_parcels" not in geoms
+
+
+def test_assemble_includes_fill_and_field_classification(tmp_path):
+    (tmp_path / "parcels.csv").write_text(
+        "GDV_REID,TOTAL_ACRES,NEIGHBORHOOD,ZONING\n"
+        "1,0.25,A,R1\n2,0.5,B,R2\n3,1.0,A,C1\n"
+    )
+    (tmp_path / "sale.csv").write_text(
+        "REID,SALE_DATE,SALE_PRICE,HEATED_AREA\n"
+        "1,2025-01-01,200000,1500\n2,2025-02-01,300000,2000\n"
+        "3,2025-03-01,450000,2600\n"
+    )
+    out = tmp_path / "settings.json"
+    gen.generate_settings(
+        str(tmp_path),
+        slug="us-nc-test",
+        out_path=str(out),
+        write=True,
+    )
+    loaded = load_settings(str(out))
+    assert loaded is not None
+    raw = _json.loads(out.read_text())
+    assert "fill" in raw["data"]["process"]
+    assert "field_classification" in raw

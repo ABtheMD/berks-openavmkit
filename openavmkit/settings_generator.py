@@ -199,6 +199,8 @@ def collapse_unmapped_groups(
     return summary, leftover
 
 
+_NEVER_FILL = {"key", "key2", "geometry", "sale_price", "sale_date"}
+
 _BIG_FIVE = [
     "bldg_area_finished_sqft", "land_area_sqft", "bldg_age_years",
     "bldg_quality_num", "bldg_condition_num",
@@ -206,6 +208,96 @@ _BIG_FIVE = [
 _LOCATION_CANONICALS = [
     "neighborhood", "census_tract", "census_block_group", "city",
 ]
+
+
+def build_fill(mapped_canon: set, dd: dict) -> dict:
+    """Bucket mapped fields into fill methods by data-dictionary type/groups.
+
+    Numerics -> ``median_impr``; location strings -> ``unknown``; other
+    categoricals -> ``mode_impr``. Keys and sale fields are never filled.
+
+    Parameters
+    ----------
+    mapped_canon : set
+        Canonical field names that were successfully mapped.
+    dd : dict
+        Data dictionary mapping canonical names to ``{"type": ..., ...}``.
+
+    Returns
+    -------
+    dict
+        Bucket name -> sorted list of canonical field names.
+    """
+    buckets: dict = {}
+    for canon in sorted(mapped_canon):
+        if canon in _NEVER_FILL:
+            continue
+        entry = dd.get(canon, {})
+        ftype = entry.get("type", "string")
+        groups = entry.get("groups", [])
+        if ftype in ("number", "percent"):
+            method = "median_impr"
+        elif "location" in groups:
+            method = "unknown"
+        else:
+            method = "mode_impr"
+        buckets.setdefault(method, []).append(canon)
+    return buckets
+
+
+_IMPR_GROUP_ALIASES = {"impr", "building"}
+
+
+def build_field_classification(mapped_canon: set, dd: dict) -> dict:
+    """Build +-extended land/impr numeric & categorical lists from mapped fields.
+
+    ``"building"`` group aliases to ``"impr"`` so that the real data dictionary
+    (which uses ``"building"``) and synthetic DDs (which may use ``"impr"``)
+    both work correctly.
+
+    Parameters
+    ----------
+    mapped_canon : set
+        Canonical field names that were successfully mapped.
+    dd : dict
+        Data dictionary mapping canonical names to ``{"type": ..., ...}``.
+
+    Returns
+    -------
+    dict
+        Nested ``{"+land": {"+numeric": [...], "+categorical": [...]}, ...}``.
+    """
+    out: dict = {}
+    for canon in sorted(mapped_canon):
+        entry = dd.get(canon, {})
+        groups = entry.get("groups", [])
+        ftype = entry.get("type", "string")
+        kind = "+numeric" if ftype in ("number", "percent") else "+categorical"
+        for raw_grp in groups:
+            if raw_grp == "land":
+                norm = "land"
+            elif raw_grp in _IMPR_GROUP_ALIASES:
+                norm = "impr"
+            else:
+                continue
+            out.setdefault(f"+{norm}", {}).setdefault(kind, []).append(canon)
+    return out
+
+
+def build_enrich_geometry(corpus) -> list:
+    """List geo handles (excluding geo_parcels) for spatial joins.
+
+    Parameters
+    ----------
+    corpus : CorpusProfile
+        Cross-file view produced by the profiler.
+
+    Returns
+    -------
+    list
+        Handles of files with role ``"geo"``.
+    """
+    return [f.handle for f in corpus.files if f.role == "geo"]
 
 
 def build_modeling(mapped_canon: set[str]) -> dict:
@@ -442,7 +534,7 @@ def generate_settings(
 
     # ASSEMBLE
     settings = assemble(
-        corpus, mappings, slug=slug, units=units, data_dir=data_dir
+        corpus, mappings, slug=slug, units=units, data_dir=data_dir, dd=dd
     )
 
     if write:
@@ -479,6 +571,7 @@ def assemble(
     slug: str,
     units: str,
     data_dir: str,
+    dd: dict | None = None,
 ) -> dict:
     """Assemble the full settings dict from the corpus and column mappings.
 
@@ -494,12 +587,17 @@ def assemble(
         ``imperial`` or ``metric``.
     data_dir : str
         Absolute path to the data directory (used to compute relative paths).
+    dd : dict | None
+        Data dictionary (canonical name -> type/groups metadata). When
+        provided, ``fill`` and ``field_classification`` sections are emitted.
 
     Returns
     -------
     dict
         The assembled settings dict.
     """
+    if dd is None:
+        dd = {}
     settings: dict = {
         "locality": build_locality(slug, units, _compute_center(corpus))
     }
@@ -582,17 +680,21 @@ def assemble(
         elif f.role == "supplemental":
             merge_universe.append(f.handle)
 
-    settings["data"] = {
-        "load": data_load,
-        "process": {
-            "merge": {
-                "universe": merge_universe,
-                "sales": merge_sales,
-            },
-        },
+    process: dict = {
+        "merge": {"universe": merge_universe, "sales": merge_sales},
     }
+    fill = build_fill(mapped_canon, dd)
+    if fill:
+        process["fill"] = fill
+    geoms = build_enrich_geometry(corpus)
+    if geoms:
+        process["enrich"] = {"geometry": geoms}
+    settings["data"] = {"load": data_load, "process": process}
     settings["modeling"] = build_modeling(mapped_canon)
     settings["analysis"] = build_analysis(mapped_canon)
+    field_class = build_field_classification(mapped_canon, dd)
+    if field_class:
+        settings["field_classification"] = field_class
 
     if corpus.missing_target:
         state = settings["locality"].get("state")
