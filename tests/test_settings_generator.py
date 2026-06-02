@@ -215,3 +215,48 @@ def test_detect_sale_signal_and_latlon_and_keyprefix():
     assert profiler_mod.detect_latlon_cols(prof) == ("CENTER_LAT", "CENTER_LON")
     rel = profiler_mod.detect_key_prefix(prof)
     assert rel is not None and rel.granular == "CATASTRO" and rel.truncated == "PARCEL"
+
+
+def _fp(handle, cols, has_geom=False, rows=100, sale_signal=False):
+    return FileProfile(
+        path=f"in/{handle}", handle=handle, role=None, is_embedded_sales=False,
+        role_reason="", role_confidence=0.0,
+        columns=[ColumnProfile(n, d, 0.0, 10, 0.5, []) for n, d in cols],
+        has_geometry=has_geom, crs=None, row_count_est=rows, sale_signal=sale_signal,
+    )
+
+
+def test_assign_roles_separate_files():
+    parcels = _fp("parcels", [("KEY", "string"), ("HEATED_AREA", "float")], rows=5000)
+    sales = _fp("sale", [("KEY", "string"), ("SALE_PRICE", "float"), ("SALE_DATE", "datetime")], rows=2000, sale_signal=True)
+    geo = _fp("geo_parcels", [("KEY", "string")], has_geom=True, rows=5000)
+    corpus = profiler_mod.assign_roles([parcels, sales, geo])
+    roles = {f.handle: f.role for f in corpus.files}
+    assert roles["parcels"] == "parcels"
+    assert roles["sale"] == "sales"
+    assert roles["geo_parcels"] == "geo_parcels"
+    assert corpus.missing_target is False
+
+
+def test_assign_roles_embedded_sales_dual_role():
+    cama = _fp("cama", [("PARID", "string"), ("SFLA", "float"), ("PRICE", "float"), ("SALEDT", "datetime")], rows=9000, sale_signal=True)
+    geo = _fp("geo_parcels", [("PARID", "string")], has_geom=True, rows=9000)
+    corpus = profiler_mod.assign_roles([cama, geo])
+    cama_p = [f for f in corpus.files if f.handle == "cama"][0]
+    assert cama_p.role == "parcels"
+    assert cama_p.is_embedded_sales is True
+    assert corpus.missing_target is False
+
+
+def test_assign_roles_missing_target_non_disclosure():
+    parcels = _fp("parcels", [("AIN", "string"), ("SQFTMAIN", "float"), ("ROLL_IMPVALUE", "float")], rows=9000)
+    corpus = profiler_mod.assign_roles([parcels])
+    assert corpus.missing_target is True
+    assert corpus.missing_target_cause == "non_disclosure"
+
+
+def test_assign_roles_missing_target_geometry_only():
+    geo = _fp("geo_parcels", [("NUM_CATASTRO", "string")], has_geom=True, rows=9000)
+    corpus = profiler_mod.assign_roles([geo])
+    assert corpus.missing_target is True
+    assert corpus.missing_target_cause == "geometry_only"

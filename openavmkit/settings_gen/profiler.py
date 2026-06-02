@@ -7,7 +7,7 @@ import re
 
 import pandas as pd
 
-from openavmkit.settings_gen.contracts import ColumnProfile, FileProfile, GroupProfile, KeyPrefixRel
+from openavmkit.settings_gen.contracts import ColumnProfile, CorpusProfile, FileProfile, GroupProfile, KeyPrefixRel
 
 _DATA_EXTS = {".csv", ".parquet", ".geoparquet", ".shp", ".gpkg"}
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
@@ -260,3 +260,100 @@ def detect_key_prefix(profile: FileProfile) -> KeyPrefixRel | None:
             if pairs and all(av.startswith(bv) and len(av) > len(bv) for av, bv in pairs):
                 return KeyPrefixRel(granular=a.source_name, truncated=b.source_name)
     return None
+
+
+_VALUE_HINTS = ("value", "assessed", "assd", "mktval", "roll_")
+
+
+def _has_key(profile: FileProfile) -> bool:
+    return bool(_key_like(profile))
+
+
+def _has_characteristics(profile: FileProfile) -> bool:
+    norms = [_norm(c.source_name) for c in profile.columns]
+    wanted = ("area", "sqft", "sfla", "bedroom", "bath", "year", "yrblt", "stories")
+    return any(any(w in n for w in wanted) for n in norms)
+
+
+def assign_roles(profiles: list[FileProfile]) -> CorpusProfile:
+    """Assign a role to each FileProfile and compute the corpus target flag.
+
+    Parameters
+    ----------
+    profiles : list[FileProfile]
+        Profiled files (each with detection fields already populated, or this
+        function fills them via the detection helpers).
+
+    Returns
+    -------
+    CorpusProfile
+        Files with roles assigned, plus the missing-target flag and cause.
+    """
+    # ensure detection fields are populated
+    for p in profiles:
+        p.sale_signal = detect_sale_signal(p)
+        p.numbered_groups = detect_numbered_groups([c.source_name for c in p.columns])
+        p.latlon_cols = detect_latlon_cols(p)
+        p.key_prefix_rel = detect_key_prefix(p)
+
+    geos = [p for p in profiles if p.has_geometry]
+    tabulars = [p for p in profiles if not p.has_geometry]
+
+    # geo_parcels = the geo file whose handle mentions parcel, else the largest geo
+    if geos:
+        geo_parcels = next(
+            (p for p in geos if "parcel" in _norm(p.handle)),
+            max(geos, key=lambda p: p.row_count_est),
+        )
+        for p in geos:
+            p.role = "geo_parcels" if p is geo_parcels else "geo"
+            p.role_reason = "has geometry"
+            p.role_confidence = 0.9 if p is geo_parcels else 0.7
+
+    # standalone sales file: sale-signal dominant AND name looks like sales / few chars
+    sales_file = next(
+        (p for p in tabulars
+         if p.sale_signal and ("sale" in _norm(p.handle) or not _has_characteristics(p))),
+        None,
+    )
+    if sales_file is not None:
+        sales_file.role = "sales"
+        sales_file.role_reason = "sale signal, standalone"
+        sales_file.role_confidence = 0.8
+
+    # parcels = largest remaining tabular with a key
+    parcel_candidates = [
+        p for p in tabulars if p is not sales_file and _has_key(p)
+    ]
+    parcels_file = max(parcel_candidates, key=lambda p: p.row_count_est, default=None)
+    if parcels_file is not None:
+        parcels_file.role = "parcels"
+        parcels_file.role_reason = "largest tabular with key"
+        parcels_file.role_confidence = 0.7
+        # embedded/dual-role: no standalone sales file but parcels carries a sale signal
+        if sales_file is None and parcels_file.sale_signal:
+            parcels_file.is_embedded_sales = True
+
+    # remaining tabulars become supplemental
+    for p in tabulars:
+        if p.role is None:
+            p.role = "supplemental"
+            p.role_reason = "tabular, non-parcels"
+            p.role_confidence = 0.5
+
+    # missing-target flag
+    any_sales = any(p.role == "sales" for p in profiles) or any(
+        p.is_embedded_sales for p in profiles
+    )
+    if any_sales:
+        missing, cause = False, "none"
+    else:
+        has_chars = any(_has_characteristics(p) for p in tabulars)
+        has_values = any(
+            any(h in _norm(c.source_name) for h in _VALUE_HINTS)
+            for p in tabulars for c in p.columns
+        )
+        missing = True
+        cause = "non_disclosure" if (has_chars or has_values) else "geometry_only"
+
+    return CorpusProfile(files=profiles, missing_target=missing, missing_target_cause=cause)
