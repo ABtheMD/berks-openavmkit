@@ -6,6 +6,8 @@ from openavmkit.settings_gen.contracts import (
     ColumnMapping,
     CorpusProfile,
 )
+from openavmkit.settings_gen import aliases as alias_mod
+from openavmkit.settings_gen import mapper as mapper_mod
 
 
 def test_contracts_instantiate():
@@ -34,9 +36,6 @@ def test_contracts_instantiate():
     assert corpus.missing_target_cause == "none"
 
 
-from openavmkit.settings_gen import aliases as alias_mod
-
-
 def test_load_aliases_returns_canonical_to_tokens():
     table = alias_mod.load_aliases()
     # canonical -> list of normalized source tokens
@@ -55,9 +54,6 @@ def test_build_alias_lookup_inverts_table():
     assert lookup["parid"] == "key"
     assert lookup["pin"] == "key"
     assert lookup["salesamt"] == "sale_price"
-
-
-from openavmkit.settings_gen import mapper as mapper_mod
 
 
 def test_normalize_name_handles_all_conventions():
