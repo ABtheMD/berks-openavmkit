@@ -315,3 +315,21 @@ def test_build_embedded_sales_entry():
     assert "sale_date" in entry["load"]
     assert "bldg_area_finished_sqft" not in entry["load"]  # only key + sale fields
     assert entry["dupes"] == "$$ref.dupes_sales"
+
+
+def test_build_modeling_and_analysis_defaults():
+    mapped_canon = {
+        "bldg_area_finished_sqft", "land_area_sqft", "bldg_age_years",
+        "neighborhood", "sale_price",
+    }
+    modeling = gen.build_modeling(mapped_canon)
+    assert "default" in modeling["models"]["main"]
+    assert "bldg_area_finished_sqft" in modeling["models"]["main"]["default"]["ind_vars"]
+    assert set(modeling["instructions"]["main"]["run"]) >= {"assessor", "mra", "xgboost"}
+
+
+def test_missing_target_warning_block():
+    warn = gen.missing_target_warning("non_disclosure", state="CA")
+    assert "non-disclosure" in warn.lower()
+    warn2 = gen.missing_target_warning("geometry_only", state=None)
+    assert "no characteristics" in warn2.lower() or "spatial" in warn2.lower()

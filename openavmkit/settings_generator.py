@@ -160,6 +160,116 @@ def collapse_unmapped_groups(
     return summary, leftover
 
 
+_BIG_FIVE = [
+    "bldg_area_finished_sqft", "land_area_sqft", "bldg_age_years",
+    "bldg_quality_num", "bldg_condition_num",
+]
+_LOCATION_CANONICALS = [
+    "neighborhood", "census_tract", "census_block_group", "city",
+]
+
+
+def build_modeling(mapped_canon: set[str]) -> dict:
+    """Build the ``modeling`` block with sensible defaults.
+
+    ``ind_vars`` defaults to whichever of the big-five + location fields were
+    actually mapped, so the generated config references only real columns.
+
+    Parameters
+    ----------
+    mapped_canon : set[str]
+        Set of canonical field names that were successfully mapped.
+
+    Returns
+    -------
+    dict
+        The ``modeling`` block.
+    """
+    ind_vars = [c for c in _BIG_FIVE if c in mapped_canon]
+    ind_vars += [c for c in _LOCATION_CANONICALS if c in mapped_canon]
+    if not ind_vars:
+        ind_vars = ["bldg_area_finished_sqft", "land_area_sqft"]
+    return {
+        "metadata": {
+            "__comment": "Fill in modeler and confirm valuation_date.",
+            "valuation_date": "2026-01-01",
+            "modeler": "<MODELER NAME>",
+        },
+        "instructions": {
+            "main": {
+                "run": [
+                    "assessor", "mra", "gwr",
+                    "xgboost", "lightgbm", "catboost",
+                ],
+            },
+        },
+        "models": {
+            "main": {"default": {"n_trials": 50, "ind_vars": ind_vars}},
+        },
+        "model_groups": {
+            "__comment": (
+                "Single catch-all; split into real groups per jurisdiction."
+            ),
+            "single_family": {
+                "name": "Residential single-family",
+                "filter": ["==", "land_class", "str:RESIDENTIAL"],
+            },
+        },
+    }
+
+
+def build_analysis(mapped_canon: set[str]) -> dict:
+    """Build the ``analysis.ratio_study`` defaults from mapped fields.
+
+    Parameters
+    ----------
+    mapped_canon : set[str]
+        Set of canonical field names that were successfully mapped.
+
+    Returns
+    -------
+    dict
+        The ``analysis`` block.
+    """
+    breakdowns = []
+    for f in (
+        "sale_price", "bldg_area_finished_sqft",
+        "bldg_age_years", "land_area_sqft",
+    ):
+        if f in mapped_canon:
+            breakdowns.append({"by": f, "quantiles": 10})
+    return {"ratio_study": {"look_back_years": 1, "breakdowns": breakdowns}}
+
+
+def missing_target_warning(cause: str, state: str | None) -> str:
+    """Build the loud diagnostic string for a missing modeling target.
+
+    Parameters
+    ----------
+    cause : str
+        ``"non_disclosure"`` or ``"geometry_only"``.
+    state : str | None
+        Two-letter state code, or None if unknown.
+
+    Returns
+    -------
+    str
+        Human-readable warning string.
+    """
+    if cause == "non_disclosure":
+        where = f"{state} appears to be" if state else "This appears to be"
+        return (
+            f"WARNING: no sale_price/sale_date found. {where} a non-disclosure "
+            "jurisdiction; supply sales (price + date keyed on parcel) from "
+            "another source before modeling. Assessed values are usable as an "
+            "`assessor` baseline."
+        )
+    return (
+        "WARNING: only spatial/zoning layers found - no characteristics or "
+        "sales. Supply a sales file and a characteristics source before modeling."
+    )
+
+
 def build_embedded_sales_entry(
     mappings: list[ColumnMapping], filename: str
 ) -> dict:
