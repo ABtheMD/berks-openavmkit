@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from openavmkit.settings_gen.contracts import ColumnMapping, FileProfile
+
 try:
     from rapidfuzz import fuzz as _rf_fuzz   # optional, faster/better
     def _ratio(a: str, b: str) -> float:
@@ -102,3 +104,105 @@ def score_candidates(
         [(c, s, r) for c, (s, r) in scored.items()],
         key=lambda t: t[1], reverse=True,
     )
+
+
+# ---------------------------------------------------------------------------
+# Decision layer — dtype gate, coercion, one-to-one guard
+# ---------------------------------------------------------------------------
+
+# Canonical data-dictionary type -> the load dtype string the pipeline expects.
+_DD_TYPE_TO_LOAD_DTYPE = {
+    "string": "string",
+    "number": "float",
+    "percent": "float",
+    "boolean": None,      # left as plain rename; field_classification normalizes booleans
+    "date": "datetime",
+    "geometry": None,
+}
+
+# pandas-ish profiled dtype -> family, for the sanity gate.
+_NUMERIC_DTYPES = {"float", "int"}
+
+_STRONG_NAME = 0.9
+
+
+def _dtype_compatible(dd_type: str, profiled_dtype: str) -> bool:
+    if dd_type in ("number", "percent"):
+        return profiled_dtype in _NUMERIC_DTYPES
+    if dd_type == "date":
+        return profiled_dtype in ("datetime", "string")
+    return True   # string/boolean/geometry accept anything
+
+
+def map_columns(
+    file_profile: FileProfile,
+    data_dictionary: dict,
+    alias_lookup: dict[str, str],
+    threshold: float = 0.6,
+) -> list[ColumnMapping]:
+    """Map every column in a file to a canonical field (or leave unmapped).
+
+    Applies the dtype-sanity gate (which yields to strong name matches and
+    emits a coercion), a confidence threshold, and a one-to-one guard so each
+    canonical is claimed by at most one source column per file.
+
+    Parameters
+    ----------
+    file_profile : FileProfile
+        Profiled file.
+    data_dictionary : dict
+        Canonical field registry.
+    alias_lookup : dict[str, str]
+        token -> canonical.
+    threshold : float
+        Minimum confidence for an active mapping.
+
+    Returns
+    -------
+    list[ColumnMapping]
+        One mapping per source column, in input order.
+    """
+    # 1. score every column, pick best survivor of the dtype gate
+    proposals: dict[str, tuple[str, float, str, str | None]] = {}
+    for col in file_profile.columns:
+        best_canonical = None
+        best = (0.0, "unmapped", None)
+        for canonical, score, reason in score_candidates(col.source_name, data_dictionary, alias_lookup):
+            dd_type = data_dictionary.get(canonical, {}).get("type", "string")
+            coercion = None
+            if not _dtype_compatible(dd_type, col.dtype):
+                if score >= _STRONG_NAME and dd_type in ("number", "percent"):
+                    coercion = "asint" if col.dtype in ("int", "string") else "asfloat"
+                else:
+                    score = score * 0.4   # penalize weak-name dtype mismatch
+            if score > best[0]:
+                best = (score, reason, coercion)
+                best_canonical = canonical
+        proposals[col.source_name] = (best_canonical, best[0], best[1], best[2])
+
+    # 2. one-to-one guard: each canonical kept only for its top claimant
+    winner: dict[str, str] = {}
+    for src, (canonical, score, _reason, _coercion) in proposals.items():
+        if canonical is None or score < threshold:
+            continue
+        if canonical not in winner or score > proposals[winner[canonical]][1]:
+            winner[canonical] = src
+
+    # 3. build ColumnMapping list
+    results: list[ColumnMapping] = []
+    for col in file_profile.columns:
+        canonical, score, reason, coercion = proposals[col.source_name]
+        active = (
+            canonical is not None
+            and score >= threshold
+            and winner.get(canonical) == col.source_name
+        )
+        if not active:
+            results.append(ColumnMapping(col.source_name, None, score, "unmapped", None))
+            continue
+        dd_type = data_dictionary.get(canonical, {}).get("type", "string")
+        dtype = _DD_TYPE_TO_LOAD_DTYPE.get(dd_type)
+        if canonical in ("key", "key2"):
+            dtype = "string"   # keys always coerced to string
+        results.append(ColumnMapping(col.source_name, canonical, score, reason, dtype, coercion))
+    return results

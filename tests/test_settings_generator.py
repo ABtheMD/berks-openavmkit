@@ -99,3 +99,53 @@ def test_score_candidates_exact_and_alias_and_fuzzy():
     # fuzzy against name/description -> between 0 and 0.85
     best = mapper_mod.score_candidates("neighborhd", dd, lookup)[0]
     assert best[0] == "neighborhood" and 0.0 < best[1] <= 0.85
+
+
+def _profile(cols):
+    # cols: list of (name, dtype)
+    return FileProfile(
+        path="in/p.csv", handle="parcels", role="parcels", is_embedded_sales=False,
+        role_reason="", role_confidence=1.0,
+        columns=[ColumnProfile(n, d, 0.0, 10, 0.5, []) for n, d in cols],
+        has_geometry=False, crs=None, row_count_est=100, sale_signal=False,
+    )
+
+
+def test_map_columns_threshold_and_unmapped():
+    dd = _dd_min()
+    lookup = {"heated_area": "bldg_area_finished_sqft"}
+    prof = _profile([("HEATED_AREA", "float"), ("WHATSIT_XYZ", "string")])
+    result = mapper_mod.map_columns(prof, dd, lookup, threshold=0.6)
+    by_src = {m.source_col: m for m in result}
+    assert by_src["HEATED_AREA"].canonical == "bldg_area_finished_sqft"
+    assert by_src["WHATSIT_XYZ"].canonical is None  # below threshold -> unmapped
+
+
+def test_map_columns_dtype_override_emits_coercion():
+    dd = {"bldg_year_built": {"name": "Year built", "type": "number"}}
+    lookup = {"year_built": "bldg_year_built"}
+    prof = _profile([("YearBuilt", "string")])  # strong name, wrong dtype
+    result = mapper_mod.map_columns(prof, dd, lookup, threshold=0.6)
+    m = result[0]
+    assert m.canonical == "bldg_year_built"
+    assert m.coercion == "asint"
+
+
+def test_map_columns_one_to_one_guard():
+    dd = {"bldg_area_finished_sqft": {"name": "Finished area", "type": "number"}}
+    lookup = {"heated_area": "bldg_area_finished_sqft", "sfla": "bldg_area_finished_sqft"}
+    prof = _profile([("HEATED_AREA", "float"), ("SFLA", "float")])
+    result = mapper_mod.map_columns(prof, dd, lookup, threshold=0.6)
+    mapped = [m for m in result if m.canonical == "bldg_area_finished_sqft"]
+    assert len(mapped) == 1  # only the highest-confidence claimant wins
+    losers = [m for m in result if m.canonical is None]
+    assert len(losers) == 1
+
+
+def test_map_columns_key_forced_to_string():
+    dd = {"key": {"name": "Primary key", "type": "string"}}
+    lookup = {"parid": "key"}
+    prof = _profile([("PARID", "int")])
+    result = mapper_mod.map_columns(prof, dd, lookup, threshold=0.6)
+    assert result[0].canonical == "key"
+    assert result[0].dtype == "string"
