@@ -172,3 +172,21 @@ def test_derive_handle():
     assert profiler_mod.derive_handle("geo/parcels.parquet") == "geo_parcels"
     assert profiler_mod.derive_handle("sale.csv") == "sale"
     assert profiler_mod.derive_handle("Building.CSV") == "building"
+
+
+def test_profile_file_csv(tmp_path):
+    p = tmp_path / "p.csv"
+    p.write_text(
+        "KEY,SALE_PRICE,SALE_DATE,NOTE\n"
+        "001,100000,2025-01-01,foo\n"
+        "002,,2025-02-01,bar\n"
+        "003,150000,2025-03-01,foo\n"
+    )
+    prof = profiler_mod.profile_file(str(p), handle="p", sample_rows=1000)
+    cols = {c.source_name: c for c in prof.columns}
+    assert set(cols) == {"KEY", "SALE_PRICE", "SALE_DATE", "NOTE"}
+    assert cols["SALE_PRICE"].dtype == "float"
+    assert cols["SALE_PRICE"].null_pct > 0.0     # one blank
+    assert cols["NOTE"].cardinality == 2          # foo, bar
+    assert prof.has_geometry is False
+    assert prof.row_count_est >= 3
