@@ -29,7 +29,6 @@ def load_aliases() -> dict[str, list[str]]:
 
 
 def _normalize_token(name: str) -> str:
-    from openavmkit.settings_gen.mapper import normalize_name
     return normalize_name(name)
 
 
