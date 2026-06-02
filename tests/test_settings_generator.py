@@ -453,3 +453,25 @@ def test_pipeline_wrapper_returns_dict(tmp_path):
     settings = pipeline.generate_settings(str(tmp_path), slug="us-nc-test", write=False)
     assert settings["locality"]["slug"] == "us-nc-test"
     assert "data" in settings
+
+
+def test_mine_aliases_from_settings_load_blocks():
+    settings_blob = {
+        "data": {"load": {
+            "parcels": {"load": {
+                "key": ["GDV_REID", "string"],
+                "bldg_area_finished_sqft": "HEATED_AREA",
+            }},
+        }},
+    }
+    mined = alias_mod.mine_aliases_from_settings(settings_blob)
+    assert "gdv_reid" in mined["key"]
+    assert "heated_area" in mined["bldg_area_finished_sqft"]
+
+
+def test_merge_alias_tables_set_union():
+    a = {"key": ["parid"]}
+    b = {"key": ["pin", "parid"], "city": ["muni"]}
+    merged = alias_mod.merge_alias_tables(a, b)
+    assert sorted(merged["key"]) == ["parid", "pin"]
+    assert merged["city"] == ["muni"]
