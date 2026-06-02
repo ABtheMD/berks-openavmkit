@@ -6,6 +6,7 @@ docs/superpowers/specs/2026-06-01-settings-generator-design.md).
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -517,3 +518,114 @@ def assemble(
             corpus.missing_target_cause, state
         )
     return settings
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point: ``python -m openavmkit.settings_generator <data_dir>``.
+
+    Parameters
+    ----------
+    argv : list[str] | None
+        Argument vector (defaults to ``sys.argv[1:]`` when ``None``).
+
+    Returns
+    -------
+    int
+        Exit code (0 on success).
+    """
+    parser = argparse.ArgumentParser(
+        description=(
+            "Generate a best-effort settings.json from a data directory."
+        )
+    )
+    parser.add_argument(
+        "data_dir",
+        help="Folder to scan for input files.",
+    )
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="Output path (default <data_dir>/../settings.json).",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite an existing output.",
+    )
+    parser.add_argument(
+        "--sample-rows",
+        type=int,
+        default=1000,
+        help="Rows sampled per file.",
+    )
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=0.6,
+        help="Mapping confidence cutoff.",
+    )
+    parser.add_argument(
+        "--slug",
+        default=None,
+        help="Locality slug override.",
+    )
+    parser.add_argument(
+        "--units",
+        default="imperial",
+        choices=["imperial", "metric"],
+        help="Unit system.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print to stdout, write nothing.",
+    )
+    args = parser.parse_args(argv)
+
+    settings = generate_settings(
+        args.data_dir,
+        sample_rows=args.sample_rows,
+        threshold=args.threshold,
+        slug=args.slug,
+        units=args.units,
+        out_path=args.out,
+        write=not args.dry_run,
+        force=args.force,
+    )
+    if args.dry_run:
+        print(serialize_settings(settings))
+    print(_console_summary(settings))
+    return 0
+
+
+def _console_summary(settings: dict) -> str:
+    """Build a human-readable one-liner summary of the generated settings.
+
+    Parameters
+    ----------
+    settings : dict
+        The generated settings dict.
+
+    Returns
+    -------
+    str
+        Multi-line summary string.
+    """
+    load = settings.get("data", {}).get("load", {})
+    lines = [f"Generated settings for {len(load)} file(s):"]
+    for handle, entry in load.items():
+        n_mapped = len(entry.get("load", {}))
+        unmapped_str = entry.get("__unmapped", "")
+        n_unmapped = (
+            len(unmapped_str.split(",")) if unmapped_str else 0
+        )
+        lines.append(
+            f"  - {handle}: {n_mapped} mapped, {n_unmapped} unmapped"
+        )
+    if "__warning" in settings:
+        lines.append("  " + settings["__warning"])
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":   # pragma: no cover
+    raise SystemExit(main())

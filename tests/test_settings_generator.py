@@ -434,3 +434,13 @@ def test_shape_philadelphia_dtype_coercion(tmp_path):
     settings = gen.generate_settings(str(tmp_path), slug="us-pa-phila-test", write=False)
     load = settings["data"]["load"]["opa"]["load"]
     assert "sale_price" in load and "bldg_area_finished_sqft" in load
+
+
+def test_cli_main_writes_file(tmp_path):
+    _write_guilford_like(tmp_path)
+    out = tmp_path / "settings.json"
+    rc = gen.main([str(tmp_path), "--slug", "us-nc-test", "--out", str(out)])
+    assert rc == 0
+    assert out.exists()
+    loaded = load_settings(str(out))
+    assert loaded["locality"]["slug"] == "us-nc-test"
