@@ -219,6 +219,21 @@ def collapse_unmapped_groups(
 
 _NEVER_FILL = {"key", "key2", "geometry", "sale_price", "sale_date"}
 
+
+def _strip_sale_group(load: dict, dd: dict) -> None:
+    """Remove any dd "sale"-group field from *load* in-place.
+
+    Parameters
+    ----------
+    load : dict
+        The ``entry["load"]`` dict to mutate.
+    dd : dict
+        Data dictionary mapping canonical names to type/groups metadata.
+    """
+    for c in [k for k in load if "sale" in dd.get(k, {}).get("groups", [])]:
+        del load[c]
+
+
 _SALE_ONLY_CANONICALS = {
     "sale_price", "sale_date", "key_sale", "valid_sale", "vacant_sale",
     "deed_book", "deed_page", "deed_book_and_page",
@@ -780,6 +795,10 @@ def assemble(
                 entry["__unmapped"] = ", ".join(leftover)
             else:
                 entry.pop("__unmapped")
+
+        # strip all dd sale-group fields from geo/supplemental entries
+        if f.role in ("geo", "geo_parcels", "supplemental"):
+            _strip_sale_group(entry["load"], dd)
 
         # land-area unit conversion calc (acres/cuerdas/hectares -> canonical)
         present = set(entry["load"].keys())

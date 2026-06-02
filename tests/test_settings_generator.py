@@ -777,3 +777,25 @@ def test_build_try_variables_numeric_no_assessor_no_sale():
     assert "assr_market_value" not in tv["variables"]
     assert "sale_price" not in tv["variables"]
     assert "neighborhood" not in tv["variables"]
+
+
+# ---------------------------------------------------------------------------
+# FIX: strip all dd sale-group fields from geo/supplemental entries
+# ---------------------------------------------------------------------------
+
+def test_strip_sale_group_removes_sale_year_month():
+    dd = {
+        "sale_year": {"type": "number", "groups": ["sale"]},
+        "sale_month": {"type": "number", "groups": ["sale"]},
+        "bldg_area_finished_sqft": {"type": "number"},
+        "key": {"type": "string"},
+    }
+    load = {
+        "key": "PARID",
+        "sale_year": "SALEYR1",
+        "sale_month": "SALEMTH1",
+        "bldg_area_finished_sqft": "SFLA",
+    }
+    gen._strip_sale_group(load, dd)
+    assert "sale_year" not in load and "sale_month" not in load
+    assert "key" in load and "bldg_area_finished_sqft" in load
