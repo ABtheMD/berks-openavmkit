@@ -475,3 +475,49 @@ def test_merge_alias_tables_set_union():
     merged = alias_mod.merge_alias_tables(a, b)
     assert sorted(merged["key"]) == ["parid", "pin"]
     assert merged["city"] == ["muni"]
+
+
+def test_assemble_emits_unit_calc_for_cuerdas(tmp_path):
+    (tmp_path / "parcels.csv").write_text(
+        "PARID,CUERDAS\n1,2.5\n2,1.0\n3,3.0\n"
+    )
+    settings = gen.generate_settings(
+        str(tmp_path), slug="pr-test", units="imperial", write=False
+    )
+    entry = settings["data"]["load"]["parcels"]
+    assert "calc" in entry
+    assert entry["calc"]["land_area_sqft"] == ["*", "CUERDAS", 42306.96]
+
+
+def test_compute_center_from_latlon(tmp_path):
+    (tmp_path / "parcels.csv").write_text(
+        "AIN,SQFTmain,YearBuilt,CENTER_LAT,CENTER_LON,SALE_PRICE,SALE_DATE\n"
+        "1,1500,1990,34.0,-118.0,200000,2025-01-01\n"
+        "2,1800,2001,34.2,-118.2,300000,2025-02-01\n"
+        "3,2000,2010,34.4,-118.4,450000,2025-03-01\n"
+    )
+    settings = gen.generate_settings(
+        str(tmp_path), slug="us-ca-test", write=False
+    )
+    c = settings["locality"].get("center")
+    assert c is not None
+    assert abs(c["latitude"] - 34.2) < 0.01
+
+
+def test_keyprefix_sets_key_and_key2(tmp_path):
+    (tmp_path / "sales.csv").write_text(
+        "catastro,parcel,salesamt,salesdt\n"
+        "143-087-733-13-000,143-087-733-13,80000,2025-09-24\n"
+        "126-044-024-10-001,126-044-024-10,104000,2025-10-17\n"
+        "017-044-545-58-000,017-044-545-58,525000,2025-10-22\n"
+    )
+    settings = gen.generate_settings(
+        str(tmp_path), slug="pr-test", write=False
+    )
+    load = settings["data"]["load"]["sales"]["load"]
+    assert "key" in load and "key2" in load
+
+    def _name(v):
+        return v[0] if isinstance(v, list) else v
+
+    assert {_name(load["key"]), _name(load["key2"])} == {"catastro", "parcel"}

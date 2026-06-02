@@ -19,7 +19,7 @@ from openavmkit.settings_gen.contracts import (
 )
 from openavmkit.settings_gen import aliases as _aliases
 from openavmkit.settings_gen import profiler as _profiler
-from openavmkit.settings_gen.mapper import map_columns
+from openavmkit.settings_gen.mapper import map_columns, normalize_name
 from openavmkit.utilities.settings import (
     load_settings as _load_settings,
     get_data_dictionary,
@@ -109,6 +109,12 @@ _UNIT_TABLE = {
     "cuerdas": (42306.96, 3930.4),
 }
 
+_LAND_AREA_UNITS = {
+    "acres": "acres", "acreage": "acres", "total_acres": "acres",
+    "cuerdas": "cuerdas", "cuerda": "cuerdas",
+    "hectares": "hectares", "hectareas": "hectares", "hectare": "hectares",
+}
+
 _SALE_CANONICALS = {
     "key",
     "key2",
@@ -140,6 +146,26 @@ def unit_calc(source_col: str, unit: str, units_system: str) -> list:
     imperial_mult, metric_mult = _UNIT_TABLE[unit]
     mult = imperial_mult if units_system == "imperial" else metric_mult
     return ["*", source_col, mult]
+
+
+def detect_land_area_unit(profile) -> tuple | None:
+    """Find a (source_col, unit) for a land-area column in a non-canonical unit.
+
+    Parameters
+    ----------
+    profile : FileProfile
+        The file profile to inspect.
+
+    Returns
+    -------
+    tuple or None
+        ``(source_col, unit)`` when a land-area column is found, else ``None``.
+    """
+    for col in profile.columns:
+        unit = _LAND_AREA_UNITS.get(normalize_name(col.source_name))
+        if unit:
+            return col.source_name, unit
+    return None
 
 
 def collapse_unmapped_groups(
@@ -319,15 +345,43 @@ def build_embedded_sales_entry(
     }
 
 
+def _drop_from_unmapped(entry: dict, cols: list) -> None:
+    """Remove given source columns from an entry's __unmapped comment string."""
+    if "__unmapped" not in entry:
+        return
+    remaining = [
+        c.strip() for c in entry["__unmapped"].split(",")
+        if c.strip() and c.strip() not in cols
+    ]
+    if remaining:
+        entry["__unmapped"] = ", ".join(remaining)
+    else:
+        entry.pop("__unmapped")
+
+
 def _data_dictionary() -> dict:
     loaded = _load_settings(settings_object={}, error=False)
     return get_data_dictionary(loaded if loaded is not None else {})
 
 
 def _compute_center(corpus: CorpusProfile) -> dict | None:
+    """Approx jurisdiction center from a file's lat/lon column samples."""
     for f in corpus.files:
-        if f.latlon_cols:
-            return None  # full centroid calc deferred; lat/lon cols get mapped
+        if not f.latlon_cols:
+            continue
+        lat_col, lon_col = f.latlon_cols
+        by = {c.source_name: c for c in f.columns}
+        lat_c = by.get(lat_col)
+        lon_c = by.get(lon_col)
+        if lat_c is None or lon_c is None:
+            continue
+        lat = [x for x in lat_c.samples if isinstance(x, (int, float))]
+        lon = [x for x in lon_c.samples if isinstance(x, (int, float))]
+        if lat and lon:
+            return {
+                "latitude": sum(lat) / len(lat),
+                "longitude": sum(lon) / len(lon),
+            }
     return None
 
 
@@ -485,6 +539,34 @@ def assemble(
                 entry["__unmapped"] = ", ".join(leftover)
             else:
                 entry.pop("__unmapped")
+
+        # land-area unit conversion calc (acres/cuerdas/hectares -> canonical)
+        present = set(entry["load"].keys())
+        if "land_area_sqft" not in present and "land_area_sqm" not in present:
+            ua = detect_land_area_unit(f)
+            if ua:
+                src, unit = ua
+                target = (
+                    "land_area_sqft" if units == "imperial" else "land_area_sqm"
+                )
+                entry.setdefault("calc", {})[target] = unit_calc(
+                    src, unit, units
+                )
+                _drop_from_unmapped(entry, [src])
+
+        # key-prefix: emit key/key2 (more-populated column as primary key)
+        if f.key_prefix_rel:
+            by = {c.source_name: c for c in f.columns}
+            g, t = f.key_prefix_rel.granular, f.key_prefix_rel.truncated
+            if g in by and t in by:
+                primary, secondary = (
+                    (g, t) if by[g].null_pct <= by[t].null_pct else (t, g)
+                )
+                if "key" not in entry["load"] and "key2" not in entry["load"]:
+                    entry["load"]["key"] = [primary, "string"]
+                    entry["load"]["key2"] = [secondary, "string"]
+                    _drop_from_unmapped(entry, [primary, secondary])
+
         data_load[f.handle] = entry
 
         if f.role == "parcels":
