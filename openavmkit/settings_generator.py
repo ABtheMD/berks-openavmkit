@@ -6,10 +6,22 @@ docs/superpowers/specs/2026-06-01-settings-generator-design.md).
 
 from __future__ import annotations
 
+import json
+import os
+import shutil
+
 from openavmkit.settings_gen.contracts import (
     ColumnMapping,
+    CorpusProfile,
     FileProfile,
     GroupProfile,
+)
+from openavmkit.settings_gen import aliases as _aliases
+from openavmkit.settings_gen import profiler as _profiler
+from openavmkit.settings_gen.mapper import map_columns
+from openavmkit.utilities.settings import (
+    load_settings as _load_settings,
+    get_data_dictionary,
 )
 
 _US_STATES = {
@@ -304,3 +316,204 @@ def build_embedded_sales_entry(
             "Embedded sales: derived from the same file as parcels."
         ),
     }
+
+
+def _data_dictionary() -> dict:
+    loaded = _load_settings(settings_object={}, error=False)
+    return get_data_dictionary(loaded if loaded is not None else {})
+
+
+def _compute_center(corpus: CorpusProfile) -> dict | None:
+    for f in corpus.files:
+        if f.latlon_cols:
+            return None  # full centroid calc deferred; lat/lon cols get mapped
+    return None
+
+
+def generate_settings(
+    data_dir: str,
+    *,
+    sample_rows: int = 1000,
+    threshold: float = 0.6,
+    slug: str | None = None,
+    units: str = "imperial",
+    out_path: str | None = None,
+    write: bool = True,
+    force: bool = False,
+) -> dict:
+    """Scaffold a best-effort settings.json from the data files in ``data_dir``.
+
+    Parameters
+    ----------
+    data_dir : str
+        Directory of input data files.
+    sample_rows : int
+        Rows sampled per file when profiling.
+    threshold : float
+        Mapping confidence cutoff.
+    slug : str | None
+        Locality slug; defaults to the directory name.
+    units : str
+        ``imperial`` or ``metric``.
+    out_path : str | None
+        Output path; defaults to ``<data_dir>/../settings.json``.
+    write : bool
+        Whether to write the file to disk.
+    force : bool
+        Overwrite an existing output (backed up to ``settings.json.bak``).
+
+    Returns
+    -------
+    dict
+        The generated settings dict.
+    """
+    slug = slug or os.path.basename(os.path.normpath(data_dir))
+    dd = _data_dictionary()
+    lookup = _aliases.build_alias_lookup(_aliases.load_aliases())
+
+    # PROFILE
+    discovered = _profiler.discover_files(data_dir)
+    profiles = [
+        _profiler.profile_file(path, handle, sample_rows)
+        for path, handle in discovered
+    ]
+    corpus = _profiler.assign_roles(profiles)
+
+    # MAP
+    mappings: dict[str, list[ColumnMapping]] = {
+        f.handle: map_columns(f, dd, lookup, threshold)
+        for f in corpus.files
+    }
+
+    # ASSEMBLE
+    settings = assemble(
+        corpus, mappings, slug=slug, units=units, data_dir=data_dir
+    )
+
+    if write:
+        out_path = out_path or os.path.join(
+            os.path.dirname(os.path.normpath(data_dir)), "settings.json"
+        )
+        if os.path.exists(out_path) and not force:
+            shutil.copyfile(out_path, out_path + ".bak")
+        with open(out_path, "w", encoding="utf-8") as fh:
+            fh.write(serialize_settings(settings))
+    return settings
+
+
+def serialize_settings(settings: dict) -> str:
+    """Serialize the settings dict with tab indentation (repo convention).
+
+    Parameters
+    ----------
+    settings : dict
+        The settings dict to serialize.
+
+    Returns
+    -------
+    str
+        JSON string with tab indentation.
+    """
+    return json.dumps(settings, indent="\t", ensure_ascii=False)
+
+
+def assemble(
+    corpus: CorpusProfile,
+    mappings: dict,
+    *,
+    slug: str,
+    units: str,
+    data_dir: str,
+) -> dict:
+    """Assemble the full settings dict from the corpus and column mappings.
+
+    Parameters
+    ----------
+    corpus : CorpusProfile
+        Cross-file view produced by the profiler.
+    mappings : dict
+        ``handle -> list[ColumnMapping]`` from the mapper.
+    slug : str
+        Locality slug.
+    units : str
+        ``imperial`` or ``metric``.
+    data_dir : str
+        Absolute path to the data directory (used to compute relative paths).
+
+    Returns
+    -------
+    dict
+        The assembled settings dict.
+    """
+    settings: dict = {
+        "locality": build_locality(slug, units, _compute_center(corpus))
+    }
+
+    settings["ref"] = {
+        "dupes_universe": {
+            "subset": ["key"],
+            "sort_by": [["key", "asc"]],
+            "drop": True,
+        },
+        "dupes_sales": {
+            "subset": ["key_sale"],
+            "sort_by": [["key_sale", "asc"]],
+            "drop": True,
+        },
+    }
+
+    data_load: dict = {}
+    merge_universe: list[str] = []
+    merge_sales: list[str] = []
+    mapped_canon: set[str] = set()
+
+    for f in corpus.files:
+        rel = os.path.relpath(f.path, data_dir).replace("\\", "/")
+        cols = mappings[f.handle]
+        for m in cols:
+            if m.canonical:
+                mapped_canon.add(m.canonical)
+        entry = build_data_load_entry(f, cols, filename=rel)
+        if "__unmapped" in entry and f.numbered_groups:
+            unmapped_list = [s.strip() for s in entry["__unmapped"].split(",")]
+            group_summary, leftover = collapse_unmapped_groups(
+                unmapped_list, f.numbered_groups
+            )
+            entry.update(group_summary)
+            if leftover:
+                entry["__unmapped"] = ", ".join(leftover)
+            else:
+                entry.pop("__unmapped")
+        data_load[f.handle] = entry
+
+        if f.role == "parcels":
+            merge_universe.insert(0, f.handle)
+            if f.is_embedded_sales:
+                sales_handle = f.handle + "_sales"
+                data_load[sales_handle] = build_embedded_sales_entry(
+                    cols, filename=rel
+                )
+                merge_sales.append(sales_handle)
+        elif f.role == "sales":
+            merge_sales.append(f.handle)
+        elif f.role == "supplemental":
+            merge_universe.append(f.handle)
+
+    settings["data"] = {
+        "load": data_load,
+        "process": {
+            "merge": {
+                "universe": merge_universe,
+                "sales": merge_sales,
+            },
+        },
+    }
+    settings["modeling"] = build_modeling(mapped_canon)
+    settings["analysis"] = build_analysis(mapped_canon)
+
+    if corpus.missing_target:
+        state = settings["locality"].get("state")
+        settings["__warning"] = missing_target_warning(
+            corpus.missing_target_cause, state
+        )
+    return settings

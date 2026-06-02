@@ -1,3 +1,5 @@
+import json as _json
+
 from openavmkit.settings_gen.contracts import (
     ColumnProfile,
     GroupProfile,
@@ -10,6 +12,7 @@ from openavmkit.settings_gen import aliases as alias_mod
 from openavmkit.settings_gen import mapper as mapper_mod
 from openavmkit.settings_gen import profiler as profiler_mod
 from openavmkit import settings_generator as gen
+from openavmkit.utilities.settings import load_settings
 
 
 def test_contracts_instantiate():
@@ -333,3 +336,41 @@ def test_missing_target_warning_block():
     assert "non-disclosure" in warn.lower()
     warn2 = gen.missing_target_warning("geometry_only", state=None)
     assert "no characteristics" in warn2.lower() or "spatial" in warn2.lower()
+
+
+def _write_guilford_like(tmp_path):
+    (tmp_path / "parcels.csv").write_text(
+        "GDV_REID,LOCATION_ADDR,TOTAL_ACRES,TOTAL_LAND_VALUE_ASSESSED\n"
+        "001,123 Main St,0.25,50000\n002,456 Oak Ave,0.5,80000\n"
+        "003,789 Elm,1.0,120000\n"
+    )
+    (tmp_path / "sale.csv").write_text(
+        "REID,SALE_DATE,SALE_PRICE,HEATED_AREA\n"
+        "001,2025-01-01,200000,1500\n002,2025-02-01,300000,2000\n"
+        "003,2025-03-01,450000,2600\n"
+    )
+
+
+def test_generate_settings_end_to_end_loads(tmp_path):
+    _write_guilford_like(tmp_path)
+    out = tmp_path / "settings.json"
+    settings = gen.generate_settings(
+        str(tmp_path),
+        slug="us-nc-test",
+        out_path=str(out),
+        write=True,
+    )
+
+    # structural expectations
+    assert "data" in settings and "load" in settings["data"]
+    assert out.exists()
+
+    # the generated file must load through the real preprocessor without error
+    loaded = load_settings(str(out))
+    assert loaded is not None
+    assert loaded["locality"]["slug"] == "us-nc-test"
+
+    # parcels + sales roles wired into merge
+    raw = _json.loads(out.read_text())
+    assert "parcels" in raw["data"]["load"]
+    assert any("sale" in h for h in raw["data"]["load"])
