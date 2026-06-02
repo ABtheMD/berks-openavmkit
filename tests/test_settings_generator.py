@@ -190,3 +190,28 @@ def test_profile_file_csv(tmp_path):
     assert cols["NOTE"].cardinality == 2          # foo, bar
     assert prof.has_geometry is False
     assert prof.row_count_est >= 3
+
+
+def test_detect_numbered_groups():
+    names = ["SALEPR1", "SALEPR2", "SALEPR3", "KEY", "TYPE1", "TYPE2"]
+    groups = profiler_mod.detect_numbered_groups(names, min_size=3)
+    bases = {g.base for g in groups}
+    assert "SALEPR" in bases          # size 3 qualifies
+    assert "TYPE" not in bases        # size 2 below min_size
+
+
+def test_detect_sale_signal_and_latlon_and_keyprefix():
+    prof = _profile([
+        ("CATASTRO", "string"), ("PARCEL", "string"),
+        ("SALESAMT", "float"), ("SALESDT", "datetime"),
+        ("CENTER_LAT", "float"), ("CENTER_LON", "float"),
+    ])
+    # set sample values so key-prefix detection can see the truncation relation
+    by = {c.source_name: c for c in prof.columns}
+    by["CATASTRO"].samples = ["143-087-733-13-000", "126-044-024-10-001"]
+    by["PARCEL"].samples = ["143-087-733-13", "126-044-024-10"]
+
+    assert profiler_mod.detect_sale_signal(prof) is True
+    assert profiler_mod.detect_latlon_cols(prof) == ("CENTER_LAT", "CENTER_LON")
+    rel = profiler_mod.detect_key_prefix(prof)
+    assert rel is not None and rel.granular == "CATASTRO" and rel.truncated == "PARCEL"

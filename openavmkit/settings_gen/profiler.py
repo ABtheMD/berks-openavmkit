@@ -7,7 +7,7 @@ import re
 
 import pandas as pd
 
-from openavmkit.settings_gen.contracts import ColumnProfile, FileProfile
+from openavmkit.settings_gen.contracts import ColumnProfile, FileProfile, GroupProfile, KeyPrefixRel
 
 _DATA_EXTS = {".csv", ".parquet", ".geoparquet", ".shp", ".gpkg"}
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
@@ -146,3 +146,117 @@ def profile_file(path: str, handle: str, sample_rows: int = 1000) -> FileProfile
         row_count_est=_estimate_rows(path, len(df)),
         sale_signal=False,
     )
+
+
+_NUMBERED = re.compile(r"^(?P<base>.*?)(?P<n>\d+)$")
+_PRICE_HINTS = ("price", "amt", "saleamt", "salesamt", "consideration", "salepr")
+_DATE_HINTS = ("date", "dt")
+_KEY_HINTS = ("key", "parcel", "catastro", "parid", "pin", "ain", "apn", "account")
+
+
+def _norm(name: str) -> str:
+    from openavmkit.settings_gen.mapper import normalize_name
+    return normalize_name(name)
+
+
+def detect_numbered_groups(colnames: list[str], min_size: int = 3) -> list[GroupProfile]:
+    """Group columns sharing a base with a numeric suffix (e.g. SALEPR1..3).
+
+    Parameters
+    ----------
+    colnames : list[str]
+        Column names to scan.
+    min_size : int
+        Minimum number of members required to qualify as a group.
+
+    Returns
+    -------
+    list[GroupProfile]
+        One entry per qualifying base, members sorted alphabetically.
+    """
+    buckets: dict[str, list[str]] = {}
+    for name in colnames:
+        m = _NUMBERED.match(name)
+        if m and m.group("base"):
+            buckets.setdefault(m.group("base"), []).append(name)
+    return [
+        GroupProfile(base=base, members=sorted(members), dtypes=[])
+        for base, members in buckets.items()
+        if len(members) >= min_size
+    ]
+
+
+def detect_sale_signal(profile: FileProfile) -> bool:
+    """Return True if the file looks like it carries sale transactions.
+
+    Parameters
+    ----------
+    profile : FileProfile
+        The file profile to inspect.
+
+    Returns
+    -------
+    bool
+        True when a price-like column and a date-like column are both present,
+        or when a numbered group with a price-like base is found.
+    """
+    norms = [_norm(c.source_name) for c in profile.columns]
+    has_price = any(any(h in n for h in _PRICE_HINTS) for n in norms)
+    has_date = any(any(h in n for h in _DATE_HINTS) for n in norms)
+    has_history = bool(
+        [g for g in detect_numbered_groups([c.source_name for c in profile.columns])
+         if any(h in _norm(g.base) for h in _PRICE_HINTS)]
+    )
+    return (has_price and has_date) or has_history
+
+
+def detect_latlon_cols(profile: FileProfile) -> tuple | None:
+    """Find a (lat_col, lon_col) pair if present as plain columns.
+
+    Parameters
+    ----------
+    profile : FileProfile
+        The file profile to inspect.
+
+    Returns
+    -------
+    tuple or None
+        ``(lat_col, lon_col)`` when both are found, otherwise ``None``.
+    """
+    lat = lon = None
+    for c in profile.columns:
+        n = _norm(c.source_name)
+        if lat is None and ("lat" in n or n.endswith("_y") or n == "y_coord"):
+            lat = c.source_name
+        if lon is None and ("lon" in n or "lng" in n or n == "x_coord"):
+            lon = c.source_name
+    return (lat, lon) if lat and lon else None
+
+
+def _key_like(profile: FileProfile) -> list[ColumnProfile]:
+    return [c for c in profile.columns if any(h in _norm(c.source_name) for h in _KEY_HINTS)]
+
+
+def detect_key_prefix(profile: FileProfile) -> KeyPrefixRel | None:
+    """Detect when one key-like column is a prefix/truncation of another.
+
+    Parameters
+    ----------
+    profile : FileProfile
+        The file profile to inspect.
+
+    Returns
+    -------
+    KeyPrefixRel or None
+        Relation where ``granular`` starts with ``truncated`` in all sample
+        pairs, or ``None`` if no such pair is found.
+    """
+    keys = _key_like(profile)
+    for a in keys:
+        for b in keys:
+            if a is b or not a.samples or not b.samples:
+                continue
+            pairs = list(zip([str(x) for x in a.samples], [str(x) for x in b.samples]))
+            if pairs and all(av.startswith(bv) and len(av) > len(bv) for av, bv in pairs):
+                return KeyPrefixRel(granular=a.source_name, truncated=b.source_name)
+    return None
