@@ -287,6 +287,12 @@ def build_fill(mapped_canon: set, dd: dict) -> dict:
     Numerics -> ``median_impr``; location strings -> ``unknown``; other
     categoricals -> ``mode_impr``. Keys and sale fields are never filled.
 
+    FIX #12: the ``_impr``/``_vacant`` fill variants partition on
+    ``is_vacant``, which openavmkit only creates when a building-area field is
+    present. For a land-only jurisdiction (no ``bldg_area_finished_*``) those
+    buckets raise ``KeyError: 'is_vacant'``, so fall back to the plain
+    ``median``/``mode`` methods that do not require ``is_vacant``.
+
     Parameters
     ----------
     mapped_canon : set
@@ -299,6 +305,12 @@ def build_fill(mapped_canon: set, dd: dict) -> dict:
     dict
         Bucket name -> sorted list of canonical field names.
     """
+    has_building = (
+        "bldg_area_finished_sqft" in mapped_canon
+        or "bldg_area_finished_sqm" in mapped_canon
+    )
+    numeric_method = "median_impr" if has_building else "median"
+    categorical_method = "mode_impr" if has_building else "mode"
     buckets: dict = {}
     for canon in sorted(mapped_canon):
         if canon in _NEVER_FILL:
@@ -310,11 +322,11 @@ def build_fill(mapped_canon: set, dd: dict) -> dict:
         ftype = entry.get("type", "string")
         groups = entry.get("groups", [])
         if ftype in ("number", "percent"):
-            method = "median_impr"
+            method = numeric_method
         elif "location" in groups:
             method = "unknown"
         else:
-            method = "mode_impr"
+            method = categorical_method
         buckets.setdefault(method, []).append(canon)
     return buckets
 
@@ -580,6 +592,190 @@ def _drop_from_unmapped(entry: dict, cols: list) -> None:
         entry.pop("__unmapped")
 
 
+# canonicals that must remain on EVERY universe layer (the join columns)
+_JOIN_CANONICALS = {"key", "key2"}
+
+# name tokens that mark a column as an identifier/join key candidate
+_KEY_NAME_HINTS = (
+    "key", "id", "parid", "pin", "apn", "ain", "gpin", "propid", "catastro",
+    "catast", "parcel", "account", "acct", "uid",
+)
+
+# internal row ids that are NOT parcel join keys (per-layer feature ids)
+_KEY_EXCLUDE = {
+    "objectid", "globalid", "fid", "gid", "oid", "cartodbid", "shapeid",
+    "id",
+}
+
+
+def _dedup_universe_canonicals(data_load: dict, merge_universe: list) -> None:
+    """Keep each non-key canonical on the PRIMARY universe layer only.
+
+    FIX #10: ``_merge_dict_of_dfs`` left-joins the universe layers in order; a
+    canonical mapped on more than one layer (e.g. ``land_class`` coming from a
+    broad ``CLASS`` on the master file but a fine ``LUC`` on a per-class detail
+    file) collides on merge and a later layer can overwrite the primary. The
+    first layer to claim a canonical keeps it; later layers have it removed
+    (its source column moves to ``__unmapped``). Join keys are exempt — they
+    must stay on every layer for the merge to work.
+
+    Parameters
+    ----------
+    data_load : dict
+        ``handle -> entry`` map being assembled (mutated in place).
+    merge_universe : list
+        Universe handles in merge order (primary first).
+    """
+    claimed: set[str] = set()
+    for handle in merge_universe:
+        entry = data_load.get(handle)
+        if not entry:
+            continue
+        load = entry.get("load", {})
+        for canon in list(load.keys()):
+            if canon in _JOIN_CANONICALS:
+                continue
+            if canon in claimed:
+                src = load.pop(canon)
+                src_name = src[0] if isinstance(src, list) else src
+                existing = entry.get("__unmapped", "")
+                cols = [c.strip() for c in existing.split(",") if c.strip()]
+                if src_name not in cols:
+                    cols.append(src_name)
+                entry["__unmapped"] = ", ".join(cols)
+            else:
+                claimed.add(canon)
+
+
+def _key_source(entry: dict, which: str) -> str | None:
+    """Return the source-column name behind ``key``/``key2`` in a load entry."""
+    val = entry.get("load", {}).get(which)
+    if val is None:
+        return None
+    return val[0] if isinstance(val, list) else val
+
+
+def _set_key(entry: dict, key_col: str, key2_col: str | None) -> None:
+    """Point an entry's ``key`` (and optionally ``key2``) at given source cols."""
+    load = entry["load"]
+    load["key"] = [key_col, "string"]
+    if key2_col is not None:
+        load["key2"] = [key2_col, "string"]
+    _drop_from_unmapped(entry, [c for c in (key_col, key2_col) if c])
+
+
+def _norm_name_map(f) -> dict:
+    """normalized column name -> original source name, for a FileProfile."""
+    return {normalize_name(c.source_name): c.source_name for c in f.columns}
+
+
+def _repoint_key(entry: dict, name_map: dict, target_norm: str) -> None:
+    """Re-key an entry to its column matching ``target_norm`` (demote old key).
+
+    No-op if the entry already keys on that column or lacks it.
+    """
+    if entry is None or target_norm not in name_map:
+        return
+    new_col = name_map[target_norm]
+    cur = _key_source(entry, "key")
+    if cur is not None and normalize_name(cur) == target_norm:
+        return
+    _set_key(entry, new_col, cur)
+
+
+def _coordinate_keys(
+    corpus: CorpusProfile, data_load: dict, merge_universe: list
+) -> None:
+    """Make every universe + geometry layer share one parcel join key.
+
+    FIX #9: the profiler picks each file's key independently, so the universe
+    layers and the geometry layer can key on different columns that never join
+    (e.g. universe ``parcel_number`` vs geo ``pin``, or master ``PARID`` vs a
+    detail file that the mapper keyed differently). This finds a single shared
+    identifier column — preferring one present in both the universe primary and
+    the geometry layer — and repoints the join key of EVERY universe layer, the
+    geometry layer, and the embedded-sales sibling to it. When the universe and
+    geometry share no column (e.g. a prefix relation like ``PARID`` = ``"01" +
+    PIN``), a derived key is needed that the loader can't express, so emit a
+    ``__warning`` instead of guessing.
+
+    Parameters
+    ----------
+    corpus : CorpusProfile
+        Cross-file view (provides each file's column names).
+    data_load : dict
+        ``handle -> entry`` map being assembled (mutated in place).
+    merge_universe : list
+        Universe handles in merge order (primary first).
+    """
+    if not merge_universe:
+        return
+    by_handle = {f.handle: f for f in corpus.files}
+    primary_handle = merge_universe[0]
+    primary = by_handle.get(primary_handle)
+    primary_entry = data_load.get(primary_handle)
+    if primary is None or primary_entry is None:
+        return
+    p_key = _key_source(primary_entry, "key")
+    if p_key is None:
+        return
+    p_norm = normalize_name(p_key)
+    pn = _norm_name_map(primary)
+
+    # Only the geo_parcels-role layer key-merges geometry onto the universe;
+    # role=="geo" layers are spatial-join enrichments that join by geometry, so
+    # their key is irrelevant to the universe join.
+    geo = next(
+        (
+            f for f in corpus.files
+            if f.role == "geo_parcels" and f.handle != primary_handle
+        ),
+        None,
+    )
+
+    # Decide the target join-key column (normalized name).
+    target = p_norm
+    if geo is not None:
+        geo_entry = data_load.get(geo.handle)
+        gn = _norm_name_map(geo)
+        g_key = _key_source(geo_entry, "key") if geo_entry else None
+        g_norm = normalize_name(g_key) if g_key else None
+        if g_norm == p_norm or p_norm in gn:
+            target = p_norm                      # geometry already shares it
+        elif g_norm and g_norm in pn:
+            target = g_norm                      # universe can adopt geo's key
+        else:
+            shared = sorted(
+                n for n in (set(pn) & set(gn))
+                if n not in _KEY_EXCLUDE
+                and any(h in n for h in _KEY_NAME_HINTS)
+            )
+            if shared:
+                target = shared[0]
+            elif geo_entry is not None and g_key is not None:
+                geo_entry["__warning"] = (
+                    f"Join-key mismatch: universe keys on '{p_key}' but this "
+                    f"geometry layer keys on '{g_key}', which do not share a "
+                    f"column. Geometry will NOT join. Add a shared/derived key "
+                    f"(e.g. a substring or prefixed value) so both layers key "
+                    f"on the same parcel identifier."
+                )
+                return
+
+    # Repoint every universe layer + the geometry layer to the target column.
+    targets = list(merge_universe)
+    if geo is not None:
+        targets.append(geo.handle)
+    for h in targets:
+        f = by_handle.get(h)
+        if f is not None:
+            _repoint_key(data_load.get(h), _norm_name_map(f), target)
+    # embedded-sales sibling shares the primary file's columns
+    sib = data_load.get(primary_handle + "_sales")
+    if sib is not None:
+        _repoint_key(sib, pn, target)
+
+
 def _data_dictionary() -> dict:
     loaded = _load_settings(settings_object={}, error=False)
     return get_data_dictionary(loaded if loaded is not None else {})
@@ -814,18 +1010,24 @@ def assemble(
                 )
                 _drop_from_unmapped(entry, [src])
 
-        # key-prefix: emit key/key2 (more-populated column as primary key)
+        # key-prefix: emit key/key2. The truncated (parcel-level) column is the
+        # join key — it matches the parcel id used by geometry/universe layers,
+        # while the granular column carries a unit/suffix (KeyPrefixRel contract).
+        # This OVERRIDES any key the mapper picked from the granular column, so
+        # the join key is always the parcel-level id.
         if f.key_prefix_rel:
             by = {c.source_name: c for c in f.columns}
             g, t = f.key_prefix_rel.granular, f.key_prefix_rel.truncated
             if g in by and t in by:
-                primary, secondary = (
-                    (g, t) if by[g].null_pct <= by[t].null_pct else (t, g)
-                )
-                if "key" not in entry["load"] and "key2" not in entry["load"]:
-                    entry["load"]["key"] = [primary, "string"]
-                    entry["load"]["key2"] = [secondary, "string"]
-                    _drop_from_unmapped(entry, [primary, secondary])
+                # drop any existing mapping of these two columns first
+                for canon in [
+                    k for k, v in entry["load"].items()
+                    if (v[0] if isinstance(v, list) else v) in (g, t)
+                ]:
+                    del entry["load"][canon]
+                entry["load"]["key"] = [t, "string"]
+                entry["load"]["key2"] = [g, "string"]
+                _drop_from_unmapped(entry, [t, g])
 
         data_load[f.handle] = entry
 
@@ -841,6 +1043,31 @@ def assemble(
             merge_sales.append(f.handle)
         elif f.role == "supplemental":
             merge_universe.append(f.handle)
+
+    # FIX #11: geometry-only corpus (no tabular universe file). Promote the
+    # primary geo parcel layer to the universe so merge.universe is non-empty.
+    # build_enrich_geometry only lists role=="geo" layers, so the promoted
+    # geo_parcels layer is the universe, not a spatial-join enrichment.
+    if not merge_universe:
+        geo_universe = next(
+            (f for f in corpus.files if f.role == "geo_parcels"), None
+        )
+        if geo_universe is not None:
+            merge_universe.append(geo_universe.handle)
+
+    # FIX #10: keep each non-key canonical on the primary universe layer only,
+    # so a later universe layer (or the geometry layer, which openavmkit merges
+    # onto the universe by key) can't overwrite the primary on merge. Geo layers
+    # are appended after the universe layers, deferring to them; a field only
+    # the geo layer carries (e.g. PR zoning/class from a calificacion layer) is
+    # still kept, since the universe never claimed it.
+    geo_handles = [
+        f.handle for f in corpus.files
+        if f.role in ("geo", "geo_parcels") and f.handle not in merge_universe
+    ]
+    _dedup_universe_canonicals(data_load, merge_universe + geo_handles)
+    # FIX #9: coordinate the universe key with the geo layer's key.
+    _coordinate_keys(corpus, data_load, merge_universe)
 
     process: dict = {
         "merge": {"universe": merge_universe, "sales": merge_sales},

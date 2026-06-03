@@ -265,17 +265,47 @@ def detect_key_prefix(profile: FileProfile) -> KeyPrefixRel | None:
         Relation where ``granular`` starts with ``truncated`` in all sample
         pairs, or ``None`` if no such pair is found.
     """
+    def _blank(v: str) -> bool:
+        return v == "" or v.lower() in ("nan", "none")
+
+    def _clean(col) -> list[str]:
+        return [s for s in (str(x).strip() for x in col.samples) if not _blank(s)]
+
+    # truncated ids must be reasonably long, so short numeric columns
+    # (e.g. a 1-digit AIN vs a 4-digit area) can't masquerade as a prefix pair.
+    _MIN_TRUNC_LEN = 6
+
     keys = _key_like(profile)
     for a in keys:
         for b in keys:
             if a is b or not a.samples or not b.samples:
                 continue
-            a_samples = [str(x) for x in a.samples]
-            b_samples = [str(x) for x in b.samples]
-            pairs = list(zip(a_samples, b_samples))
-            if pairs and all(
-                av.startswith(bv) and len(av) > len(bv) for av, bv in pairs
-            ):
+            a_vals = _clean(a)
+            b_set = {v for v in _clean(b) if len(v) >= _MIN_TRUNC_LEN}
+            if len(a_vals) < 2 or not b_set:
+                continue
+            # SET-based prefix test (not positional): column samples are
+            # collected per-column with nulls dropped, so two id columns with
+            # different gap patterns are NOT row-aligned. For each granular
+            # value find a truncated value that is a strict prefix, and track
+            # the leftover suffix length — a real truncation removes a
+            # consistent suffix (e.g. a 4-char "-000" unit code).
+            sample = a_vals[:200]
+            suffix_lens: list[int] = []
+            for av in sample:
+                best = max(
+                    (bv for bv in b_set if av.startswith(bv) and len(av) > len(bv)),
+                    key=len,
+                    default=None,
+                )
+                if best is not None:
+                    suffix_lens.append(len(av) - len(best))
+            if len(suffix_lens) / len(sample) < 0.7:
+                continue
+            # require the removed suffix to be consistent (one dominant length)
+            mode_len = max(set(suffix_lens), key=suffix_lens.count)
+            consistent = sum(1 for s in suffix_lens if s == mode_len)
+            if consistent / len(suffix_lens) >= 0.7:
                 return KeyPrefixRel(
                     granular=a.source_name, truncated=b.source_name
                 )

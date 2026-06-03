@@ -799,3 +799,232 @@ def test_strip_sale_group_removes_sale_year_month():
     gen._strip_sale_group(load, dd)
     assert "sale_year" not in load and "sale_month" not in load
     assert "key" in load and "bldg_area_finished_sqft" in load
+
+
+# ---------------------------------------------------------------------------
+# FIX #12: land-only jurisdictions use plain median/mode fill (no is_vacant)
+# ---------------------------------------------------------------------------
+
+def test_build_fill_land_only_uses_plain_median_mode():
+    dd = {
+        "land_area_sqft": {"type": "number", "groups": ["land"]},
+        "land_class": {"type": "string", "groups": ["land"]},
+        "neighborhood": {"type": "string", "groups": ["location"]},
+    }
+    mapped = {"land_area_sqft", "land_class", "neighborhood"}
+    fill = gen.build_fill(mapped, dd)
+    # no bldg_area_finished_* present -> plain methods, never the _impr variants
+    assert "land_area_sqft" in fill.get("median", [])
+    assert "land_class" in fill.get("mode", [])
+    assert "neighborhood" in fill.get("unknown", [])
+    assert "median_impr" not in fill and "mode_impr" not in fill
+
+
+def test_build_fill_with_building_keeps_impr_variants():
+    dd = {
+        "bldg_area_finished_sqft": {"type": "number", "groups": ["impr"]},
+        "land_class": {"type": "string", "groups": ["land"]},
+    }
+    mapped = {"bldg_area_finished_sqft", "land_class"}
+    fill = gen.build_fill(mapped, dd)
+    assert "bldg_area_finished_sqft" in fill.get("median_impr", [])
+    assert "land_class" in fill.get("mode_impr", [])
+    assert "median" not in fill and "mode" not in fill
+
+
+# ---------------------------------------------------------------------------
+# FIX #11: geometry-only corpus promotes geo_parcels to the universe
+# ---------------------------------------------------------------------------
+
+def test_geometry_only_universe_promotes_geo_parcels(tmp_path):
+    import geopandas as gpd
+    from shapely.geometry import Polygon
+    (tmp_path / "geo").mkdir()
+    gdf = gpd.GeoDataFrame(
+        {"NUM_CATASTRO": ["143-087-733-13", "126-044-024-10"]},
+        geometry=[
+            Polygon([(-66.0, 18.4), (-66.0, 18.5), (-65.9, 18.5), (-65.9, 18.4)]),
+            Polygon([(-66.1, 18.3), (-66.1, 18.4), (-66.0, 18.4), (-66.0, 18.3)]),
+        ],
+        crs="EPSG:4326",
+    )
+    gdf.to_parquet(tmp_path / "geo" / "parcels.geoparquet")
+    (tmp_path / "sales.csv").write_text(
+        "parcel,salesamt,salesdt\n"
+        "143-087-733-13,80000,2025-09-24\n"
+        "126-044-024-10,104000,2025-10-17\n"
+    )
+    settings = gen.generate_settings(
+        str(tmp_path), slug="us-pr-pr", write=False
+    )
+    merge = settings["data"]["process"]["merge"]
+    assert merge["universe"] == ["geo_parcels"]
+    # the promoted universe layer must NOT also be a spatial-join enrichment
+    enrich = settings["data"]["process"].get("enrich", {}).get("geometry", [])
+    assert "geo_parcels" not in enrich
+
+
+# ---------------------------------------------------------------------------
+# FIX #10: a canonical mapped on >1 universe layer stays on the primary only
+# ---------------------------------------------------------------------------
+
+def test_dedup_universe_canonicals_keeps_primary_only():
+    data_load = {
+        "cama_master": {
+            "filename": "cama_master.csv", "dupes": "x",
+            "load": {"key": ["PARID", "string"], "land_class": "CLASS"},
+        },
+        "cama_residential": {
+            "filename": "cama_residential.csv", "dupes": "x",
+            "load": {"key": ["PARID", "string"], "land_class": "LUC"},
+        },
+    }
+    gen._dedup_universe_canonicals(data_load, ["cama_master", "cama_residential"])
+    assert "land_class" in data_load["cama_master"]["load"]
+    assert "land_class" not in data_load["cama_residential"]["load"]
+    # keys remain on every layer (they are the join columns)
+    assert "key" in data_load["cama_residential"]["load"]
+    # the demoted source column is recorded as unmapped
+    assert "LUC" in data_load["cama_residential"]["__unmapped"]
+
+
+# ---------------------------------------------------------------------------
+# FIX #9: coordinate the universe key with the geometry layer's key
+# ---------------------------------------------------------------------------
+
+def test_coordinate_keys_universe_adapts_to_shared_column():
+    # universe keys on parcel_number but ALSO has a pin column; geo keys on pin
+    uni = _fp("opa", [("parcel_number", "string"), ("pin", "string")], rows=100)
+    uni.role = "parcels"
+    geo = _fp("geo_parcels", [("pin", "string")], has_geom=True, rows=100)
+    geo.role = "geo_parcels"
+    corpus = CorpusProfile(files=[uni, geo], missing_target=False,
+                           missing_target_cause="none")
+    data_load = {
+        "opa": {"filename": "opa.csv", "dupes": "x",
+                "load": {"key": ["parcel_number", "string"]},
+                "__unmapped": "pin"},
+        "geo_parcels": {"filename": "geo/parcels.geoparquet", "dupes": "x",
+                        "load": {"key": ["pin", "string"]}},
+    }
+    gen._coordinate_keys(corpus, data_load, ["opa"])
+    # universe re-keys to the shared 'pin' column; old key becomes key2
+    assert data_load["opa"]["load"]["key"] == ["pin", "string"]
+    assert data_load["opa"]["load"]["key2"] == ["parcel_number", "string"]
+
+
+def test_coordinate_keys_warns_when_no_shared_column():
+    uni = _fp("cama_master", [("PARID", "string")], rows=100)
+    uni.role = "parcels"
+    geo = _fp("geo_parcels", [("PIN", "string")], has_geom=True, rows=100)
+    geo.role = "geo_parcels"
+    corpus = CorpusProfile(files=[uni, geo], missing_target=False,
+                           missing_target_cause="none")
+    data_load = {
+        "cama_master": {"filename": "m.csv", "dupes": "x",
+                        "load": {"key": ["PARID", "string"]}},
+        "geo_parcels": {"filename": "geo/parcels.geoparquet", "dupes": "x",
+                        "load": {"key": ["PIN", "string"]}},
+    }
+    gen._coordinate_keys(corpus, data_load, ["cama_master"])
+    assert "__warning" in data_load["geo_parcels"]
+    assert "PARID" in data_load["geo_parcels"]["__warning"]
+    assert "PIN" in data_load["geo_parcels"]["__warning"]
+
+
+# ---------------------------------------------------------------------------
+# FIX #9a: key-prefix join key is the truncated (parcel-level) column
+# ---------------------------------------------------------------------------
+
+def test_keyprefix_join_key_is_truncated_column(tmp_path):
+    (tmp_path / "sales.csv").write_text(
+        "catastro,parcel,salesamt,salesdt\n"
+        "143-087-733-13-000,143-087-733-13,80000,2025-09-24\n"
+        "126-044-024-10-001,126-044-024-10,104000,2025-10-17\n"
+        "017-044-545-58-000,017-044-545-58,525000,2025-10-22\n"
+    )
+    settings = gen.generate_settings(str(tmp_path), slug="us-pr-pr", write=False)
+    load = settings["data"]["load"]["sales"]["load"]
+    # the parcel-level (truncated) id is the join key; catastro is key2
+    assert load["key"] == ["parcel", "string"]
+    assert load["key2"] == ["catastro", "string"]
+
+
+# ---------------------------------------------------------------------------
+# ALIAS: a bare CLASS column maps to land_class
+# ---------------------------------------------------------------------------
+
+def test_class_alias_maps_to_land_class():
+    lookup = alias_mod.build_alias_lookup(alias_mod.load_aliases())
+    assert lookup.get(mapper_mod.normalize_name("CLASS")) == "land_class"
+
+
+def test_coordinate_keys_propagates_to_all_universe_layers():
+    # master + two detail layers all carry JOINPIN; geo carries JOINPIN+PIN.
+    # the mapper keyed the detail layers on PARID; coordination must repoint
+    # EVERY universe layer (not just the primary) to the shared JOINPIN.
+    master = _fp("master", [("PARID", "string"), ("JOINPIN", "string")], rows=100)
+    master.role = "parcels"
+    comm = _fp("comm", [("PARID", "string"), ("JOINPIN", "string")], rows=100)
+    comm.role = "supplemental"
+    geo = _fp("geo_parcels", [("PIN", "string"), ("JOINPIN", "string")],
+              has_geom=True, rows=100)
+    geo.role = "geo_parcels"
+    corpus = CorpusProfile(files=[master, comm, geo], missing_target=False,
+                           missing_target_cause="none")
+    data_load = {
+        "master": {"filename": "m.csv", "dupes": "x",
+                   "load": {"key": ["PARID", "string"]}},
+        "comm": {"filename": "c.csv", "dupes": "x",
+                 "load": {"key": ["PARID", "string"]}},
+        "geo_parcels": {"filename": "geo/p.geoparquet", "dupes": "x",
+                        "load": {"key": ["PIN", "string"]}},
+    }
+    gen._coordinate_keys(corpus, data_load, ["master", "comm"])
+    assert data_load["master"]["load"]["key"] == ["JOINPIN", "string"]
+    assert data_load["comm"]["load"]["key"] == ["JOINPIN", "string"]
+    assert data_load["geo_parcels"]["load"]["key"] == ["JOINPIN", "string"]
+
+
+def test_coordinate_keys_ignores_objectid_shared_column():
+    # OBJECTID is a per-layer ArcGIS row id, not a parcel join key — it must
+    # not be picked even though both layers carry it.
+    uni = _fp("master", [("PARID", "string"), ("OBJECTID", "string")], rows=100)
+    uni.role = "parcels"
+    geo = _fp("geo_parcels", [("PIN", "string"), ("OBJECTID", "string")],
+              has_geom=True, rows=100)
+    geo.role = "geo_parcels"
+    corpus = CorpusProfile(files=[uni, geo], missing_target=False,
+                           missing_target_cause="none")
+    data_load = {
+        "master": {"filename": "m.csv", "dupes": "x",
+                   "load": {"key": ["PARID", "string"]}},
+        "geo_parcels": {"filename": "geo/p.geoparquet", "dupes": "x",
+                        "load": {"key": ["PIN", "string"]}},
+    }
+    gen._coordinate_keys(corpus, data_load, ["master"])
+    assert data_load["master"]["load"]["key"] == ["PARID", "string"]
+    assert "__warning" in data_load["geo_parcels"]  # genuinely no shared key
+
+
+def test_coordinate_keys_skips_spatial_enrich_geo_layer():
+    # role=="geo" layers join spatially (by geometry), not by key, so a
+    # geometry-only universe (geo_parcels promoted) must NOT be re-keyed to a
+    # calificacion-style enrich layer's columns.
+    geo_p = _fp("geo_parcels", [("NUM_CATASTRO", "string"), ("OBJECTID", "string")],
+                has_geom=True, rows=100)
+    geo_p.role = "geo_parcels"
+    cali = _fp("geo_calificacion", [("num_catast", "string"), ("OBJECTID", "string")],
+               has_geom=True, rows=100)
+    cali.role = "geo"
+    corpus = CorpusProfile(files=[geo_p, cali], missing_target=True,
+                           missing_target_cause="geometry_only")
+    data_load = {
+        "geo_parcels": {"filename": "geo/p.geoparquet", "dupes": "x",
+                        "load": {"key": ["NUM_CATASTRO", "string"]}},
+        "geo_calificacion": {"filename": "geo/c.geoparquet", "dupes": "x",
+                             "load": {"key": ["num_catast", "string"]}},
+    }
+    gen._coordinate_keys(corpus, data_load, ["geo_parcels"])
+    assert data_load["geo_parcels"]["load"]["key"] == ["NUM_CATASTRO", "string"]
+    assert "__warning" not in data_load["geo_parcels"]

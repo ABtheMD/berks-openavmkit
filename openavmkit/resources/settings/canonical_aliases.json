@@ -30,7 +30,7 @@
   "school_district": ["school_district", "schdist", "school", "schooldist"],
   "zoning": ["zoning", "cali", "zone", "zoning_code"],
   "zoning_desc": ["zoning_desc", "descrip", "zoning_description", "zone_desc"],
-  "land_class": ["land_class", "clasi", "luc", "landuse", "usetype", "usecode", "use_code", "category_code", "property_class", "classification"],
+  "land_class": ["land_class", "class", "assessed_class", "clasi", "luc", "landuse", "usetype", "usecode", "use_code", "category_code", "property_class", "classification"],
   "assr_land_value": ["assr_land_value", "land_value", "valuland", "roll_land_value", "mktland", "total_land_value_assessed"],
   "assr_impr_value": ["assr_impr_value", "bldg_value", "valubldg", "roll_imp_value", "total_bldg_value", "improvement_value"],
   "assr_market_value": ["assr_market_value", "total_value", "valutotal", "roll_total_value", "total_prop_value", "market_value"],
