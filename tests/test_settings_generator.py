@@ -318,7 +318,9 @@ def test_build_embedded_sales_entry():
     assert entry["filename"] == "cama.csv"
     assert "sale_price" in entry["load"]
     assert "sale_date" in entry["load"]
-    assert "bldg_area_finished_sqft" not in entry["load"]  # only key + sale fields
+    # FIX #13: building area IS carried so vacant_sale can be inferred (other
+    # characteristics still stay on the parcels entry).
+    assert "bldg_area_finished_sqft" in entry["load"]
     assert entry["dupes"] == "$$ref.dupes_sales"
 
 
@@ -1028,3 +1030,46 @@ def test_coordinate_keys_skips_spatial_enrich_geo_layer():
     gen._coordinate_keys(corpus, data_load, ["geo_parcels"])
     assert data_load["geo_parcels"]["load"]["key"] == ["NUM_CATASTRO", "string"]
     assert "__warning" not in data_load["geo_parcels"]
+
+
+# ---------------------------------------------------------------------------
+# FIX #13: vacant_sale inferred from building presence when available
+# ---------------------------------------------------------------------------
+
+def test_sales_calc_vacant_from_building_area():
+    load = {
+        "key": ["PARID", "string"],
+        "sale_date": ["SALEDT", "datetime"],
+        "sale_price": ["PRICE", "float"],
+        "bldg_area_finished_sqft": ["SFLA", "float"],
+    }
+    calc = gen._sales_calc(load)
+    # vacant = parcel has no building (area == 0), not the always-false placeholder
+    assert calc["vacant_sale"] == ["?", ["==", "bldg_area_finished_sqft", 0]]
+
+
+def test_sales_calc_vacant_placeholder_without_building_area():
+    load = {
+        "key": ["PARID", "string"],
+        "sale_date": ["SALEDT", "datetime"],
+        "sale_price": ["PRICE", "float"],
+    }
+    calc = gen._sales_calc(load)
+    # no building-area field -> fall back to the always-false placeholder
+    assert calc["vacant_sale"] == ["?", [">", "sale_price", 99999999999]]
+
+
+def test_embedded_sales_entry_carries_building_area_for_vacancy():
+    cols = [
+        ColumnMapping("PARID", "key", 0.95, "alias", "string", None),
+        ColumnMapping("PRICE", "sale_price", 0.95, "alias", "float", None),
+        ColumnMapping("SALEDT", "sale_date", 0.95, "alias", "datetime", None),
+        ColumnMapping("SFLA", "bldg_area_finished_sqft", 0.9, "alias", "float", None),
+        ColumnMapping("BEDS", "bldg_rooms_bed", 0.9, "alias", "float", None),
+    ]
+    entry = gen.build_embedded_sales_entry(cols, filename="cama.csv")
+    load = entry["load"]
+    # building area is carried (needed for vacant_sale); other chars are not
+    assert "bldg_area_finished_sqft" in load
+    assert "bldg_rooms_bed" not in load
+    assert entry["calc"]["vacant_sale"] == ["?", ["==", "bldg_area_finished_sqft", 0]]

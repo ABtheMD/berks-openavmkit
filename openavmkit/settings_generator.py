@@ -143,6 +143,9 @@ _SALE_CANONICALS = {
     "deed_book_and_page",
 }
 
+# building-area canonicals used to infer vacant_sale (no building == vacant land)
+_VACANCY_AREA_CANONICALS = ("bldg_area_finished_sqft", "bldg_area_finished_sqm")
+
 
 def unit_calc(source_col: str, unit: str, units_system: str) -> list:
     """Return a calc expression converting ``source_col`` to the canonical area unit.
@@ -265,10 +268,25 @@ def _sales_calc(load: dict) -> dict:
         ]
     if "sale_price" in load:
         calc["valid_sale"] = ["?", [">", "sale_price", 0]]
-        calc["__comment_vacant_sale"] = (
-            "Default assumes no vacant sales; refine per jurisdiction."
+        # FIX #13: derive vacant_sale from building presence when a building-area
+        # field is on the sales entry (a parcel with no building == vacant land).
+        # Falls back to the always-false placeholder only when there's nothing to
+        # go on — the previous default that silently suppressed every land model.
+        area_field = next(
+            (f for f in _VACANCY_AREA_CANONICALS if f in load), None
         )
-        calc["vacant_sale"] = ["?", [">", "sale_price", 99999999999]]
+        if area_field is not None:
+            calc["__comment_vacant_sale"] = (
+                "Vacant = no building on the parcel (current building area == 0). "
+                "Refine with sale-time data (year_built vs sale_year) if available."
+            )
+            calc["vacant_sale"] = ["?", ["==", area_field, 0]]
+        else:
+            calc["__comment_vacant_sale"] = (
+                "No building-area field on the sales entry, so vacancy can't be "
+                "inferred — assuming no vacant sales. Refine per jurisdiction."
+            )
+            calc["vacant_sale"] = ["?", [">", "sale_price", 99999999999]]
     return calc
 
 
@@ -560,7 +578,10 @@ def build_embedded_sales_entry(
     """
     load: dict = {}
     for m in mappings:
-        if m.canonical in _SALE_CANONICALS:
+        # include sale fields plus a building-area field, so vacant_sale can be
+        # inferred from building presence (FIX #13) — characteristics otherwise
+        # stay on the parcels (universe) entry.
+        if m.canonical in _SALE_CANONICALS or m.canonical in _VACANCY_AREA_CANONICALS:
             load[m.canonical] = (
                 [m.source_col, m.dtype] if m.dtype else m.source_col
             )
