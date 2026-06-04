@@ -557,6 +557,57 @@ def test_build_field_classification_by_group_and_type():
     )
 
 
+def test_derived_canonicals_bldg_age_from_year_built():
+    # bldg_age_years is derived by cleaning.py from bldg_year_built, so it is a
+    # usable model variable whenever the year-built source is mapped.
+    assert "bldg_age_years" in gen.derived_canonicals(
+        {"bldg_area_finished_sqft", "bldg_year_built"}
+    )
+    # ...but not when there is no source to derive it from.
+    assert "bldg_age_years" not in gen.derived_canonicals(
+        {"bldg_area_finished_sqft", "land_area_sqft"}
+    )
+
+
+def test_build_modeling_includes_derived_age():
+    # year built mapped, age NOT directly mapped -> age should still be modeled
+    mapped = {"bldg_area_finished_sqft", "land_area_sqft", "bldg_year_built"}
+    modeling = gen.build_modeling(mapped)
+    ind_vars = modeling["models"]["main"]["default"]["ind_vars"]
+    assert "bldg_age_years" in ind_vars
+    assert "bldg_year_built" not in ind_vars  # raw year is not the model var
+
+
+def test_build_fill_covers_derived_age():
+    dd = {
+        "bldg_area_finished_sqft": {"type": "number"},
+        "bldg_year_built": {"type": "number"},
+    }
+    mapped = {"bldg_area_finished_sqft", "bldg_year_built"}
+    fill = gen.build_fill(mapped, dd)
+    # derived age must be filled or the OLS exog gets NaN and the run crashes
+    assert "bldg_age_years" in fill.get("median_impr", [])
+    assert "bldg_year_built" in fill.get("median_impr", [])
+
+
+def test_build_try_variables_includes_derived_age():
+    dd = {
+        "bldg_area_finished_sqft": {"type": "number"},
+        "bldg_year_built": {"type": "number"},
+    }
+    mapped = {"bldg_area_finished_sqft", "bldg_year_built"}
+    tv = gen.build_try_variables(mapped, dd)
+    assert "bldg_age_years" in tv["variables"]
+
+
+def test_build_field_classification_includes_derived_age():
+    dd = {"bldg_year_built": {"type": "number", "groups": ["impr"]}}
+    mapped = {"bldg_year_built"}
+    fc = gen.build_field_classification(mapped, dd)
+    impr = fc.get("+impr", fc.get("impr", {}))
+    assert "bldg_age_years" in impr.get("+numeric", impr.get("numeric", []))
+
+
 def test_build_enrich_geometry_lists_geo_handles():
     geo_p = _fp("geo_parcels", [("KEY", "string")], has_geom=True)
     geo_p.role = "geo_parcels"

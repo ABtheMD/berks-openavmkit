@@ -298,6 +298,49 @@ _LOCATION_CANONICALS = [
     "neighborhood", "census_tract", "census_block_group", "city",
 ]
 
+# Canonical fields openavmkit derives during cleaning when a source field is
+# mapped — usable as model variables (and requiring a fill method) even though
+# no source column maps to them directly. Maps derived canonical -> source that
+# triggers it. cleaning.py computes ``bldg_age_years = valuation_year -
+# bldg_year_built``; without this, the generator would drop the single most
+# predictive residential variable (and a member of its own _BIG_FIVE wishlist)
+# whenever the source is a year-built column, which is the common case.
+_DERIVED_CANONICALS = {
+    "bldg_age_years": "bldg_year_built",
+}
+
+
+def derived_canonicals(mapped_canon) -> set:
+    """Canonical fields openavmkit will derive given the mapped source fields.
+
+    For example ``bldg_age_years`` is computed from ``bldg_year_built`` during
+    cleaning, so it is a usable (and fillable) model variable even though no
+    source column maps to it directly.
+
+    Parameters
+    ----------
+    mapped_canon : set
+        Canonical field names that were successfully mapped.
+
+    Returns
+    -------
+    set
+        Derived canonical names whose source field is present in ``mapped_canon``.
+    """
+    return {
+        derived for derived, source in _DERIVED_CANONICALS.items()
+        if source in mapped_canon
+    }
+
+
+def _normalize_field_group(raw_grp: str) -> str | None:
+    """Map a data-dictionary group to ``"land"``/``"impr"`` (or ``None``)."""
+    if raw_grp == "land":
+        return "land"
+    if raw_grp in _IMPR_GROUP_ALIASES:
+        return "impr"
+    return None
+
 
 def build_fill(mapped_canon: set, dd: dict) -> dict:
     """Bucket mapped fields into fill methods by data-dictionary type/groups.
@@ -346,7 +389,11 @@ def build_fill(mapped_canon: set, dd: dict) -> dict:
         else:
             method = categorical_method
         buckets.setdefault(method, []).append(canon)
-    return buckets
+    # derived numerics (e.g. bldg_age_years) need a fill method too, or the OLS
+    # design matrix gets NaN and modeling crashes (MissingDataError).
+    for derived in derived_canonicals(mapped_canon):
+        buckets.setdefault(numeric_method, []).append(derived)
+    return {method: sorted(fields) for method, fields in buckets.items()}
 
 
 _IMPR_GROUP_ALIASES = {"impr", "building"}
@@ -378,13 +425,19 @@ def build_field_classification(mapped_canon: set, dd: dict) -> dict:
         ftype = entry.get("type", "string")
         kind = "+numeric" if ftype in ("number", "percent") else "+categorical"
         for raw_grp in groups:
-            if raw_grp == "land":
-                norm = "land"
-            elif raw_grp in _IMPR_GROUP_ALIASES:
-                norm = "impr"
-            else:
+            norm = _normalize_field_group(raw_grp)
+            if norm is None:
                 continue
             out.setdefault(f"+{norm}", {}).setdefault(kind, []).append(canon)
+    # derived numerics inherit their source field's land/impr group.
+    for derived, source in _DERIVED_CANONICALS.items():
+        if source not in mapped_canon:
+            continue
+        for raw_grp in dd.get(source, {}).get("groups", []):
+            norm = _normalize_field_group(raw_grp)
+            if norm is None:
+                continue
+            out.setdefault(f"+{norm}", {}).setdefault("+numeric", []).append(derived)
     return out
 
 
@@ -436,6 +489,8 @@ def build_try_variables(mapped_canon: set, dd: dict) -> dict:
         and not c.startswith(skip_prefixes)
         and c not in ("key", "key2")
     ]
+    # derived numerics (e.g. bldg_age_years) are valid candidates too.
+    variables = sorted(set(variables) | derived_canonicals(mapped_canon))
     return {"variables": variables, "skip": []}
 
 
@@ -471,7 +526,8 @@ def build_modeling(mapped_canon: set[str]) -> dict:
     dict
         The ``modeling`` block.
     """
-    ind_vars = [c for c in _BIG_FIVE if c in mapped_canon]
+    avail = mapped_canon | derived_canonicals(mapped_canon)
+    ind_vars = [c for c in _BIG_FIVE if c in avail]
     ind_vars += [c for c in _LOCATION_CANONICALS if c in mapped_canon]
     if not ind_vars:
         ind_vars = ["bldg_area_finished_sqft", "land_area_sqft"]
