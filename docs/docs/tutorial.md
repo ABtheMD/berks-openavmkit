@@ -49,7 +49,7 @@ That's it. No credentials needed — it's a public read-only container.
 
 **Make sure your venv is active** (your prompt should show `(venv)`). If you opened a fresh terminal since A.1, re-run the activate command.
 
-Launch Jupyter (`jupyter notebook` from the `notebooks/` directory) and open [`pipeline/01-assemble.ipynb`](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/01-assemble.ipynb).
+Launch Jupyter (`jupyter notebook` from the `notebooks/` directory) and open [`pipeline/01-assemble.ipynb`](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/01-assemble.ipynb).
 
 In the second cell, set:
 
@@ -61,22 +61,22 @@ Run all cells from the top. The `cloud_sync` cell will download the input data t
 
 Now run, in order:
 
-- [`02-clean.ipynb`](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/02-clean.ipynb) — fills missing values, runs sales scrutiny, computes time-adjusted prices.
-- [`03-model.ipynb`](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/03-model.ipynb) — trains models per model group and writes predictions and reports under `data/us-nc-guilford/out/`.
-- [`assessment_quality.ipynb`](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/assessment_quality.ipynb) — generates ratio and equity reports.
+- [`02-clean.ipynb`](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/02-clean.ipynb) — fills missing values, runs sales scrutiny, computes time-adjusted prices.
+- [`03-model.ipynb`](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/03-model.ipynb) — trains models per model group and writes predictions and reports under `data/us-nc-guilford/out/`.
+- [`assessment_quality.ipynb`](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/assessment_quality.ipynb) — generates ratio and equity reports.
 
 ### A.4 What success looks like
 
 After all four notebooks run cleanly:
 
 - `data/us-nc-guilford/out/` has parquet files for the universe, sales, and predictions
-- `data/us-nc-guilford/out/models/<model_group>/` has per-model output: predictions, `params_<subset>.csv`, `contributions_<subset>.csv`
+- `data/us-nc-guilford/out/models/<model_group>/` has per-model output: predictions, `params_<subset>.csv`, `contributions_<subset>.csv` — including an `ensemble/` folder with its own reassembled params/contributions
 - `data/us-nc-guilford/out/reports/` has ratio study and equity reports
 - The `examine_sup` output shows non-null fields for every parcel, sales correctly partitioned into model groups
 
 If any stage errors out: check the install (re-run `pytest` from the repo root), confirm Python is 3.11, and confirm `cloud.json` is in the right place.
 
-**For full reference**, see [notebooks/README.md](https://github.com/landeconomics/openavmkit/blob/master/notebooks/README.md) for the run-order map and [recipe.md](recipe.md) for what each public function does.
+**For full reference**, see [notebooks/README.md](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/README.md) for the run-order map and [recipe.md](recipe.md) for what each public function does.
 
 ---
 
@@ -199,7 +199,7 @@ The setting affects:
 
 #### data.load
 
-This is where most onboarding work happens. Each subkey under `data.load` declares a file, its column-to-canonical-field mapping, and any computed columns. A real example from [us-nc-guilford](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/data/us-nc-guilford/in/settings.json):
+This is where most onboarding work happens. Each subkey under `data.load` declares a file, its column-to-canonical-field mapping, and any computed columns. A real example from [us-nc-guilford](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/data/us-nc-guilford/in/settings.json):
 
 ```json
 {
@@ -285,13 +285,13 @@ Each model group has a name and a filter expression. Filters are nested-list exp
 }
 ```
 
-For more sophisticated splits — handling vacant vs. improved sub-types, common-area exclusions, or filter reuse via `$$ref` — see the [us-nc-guilford settings](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/data/us-nc-guilford/in/settings.json) `model_groups` block.
+For more sophisticated splits — handling vacant vs. improved sub-types, common-area exclusions, or filter reuse via `$$ref` — see the [us-nc-guilford settings](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/data/us-nc-guilford/in/settings.json) `model_groups` block.
 
 **For everything else** — preprocessor syntax (`__` comments, `$$` variable refs, `!` and `+` flags), the full enrichment menu, modeling overrides, ratio study tuning — see [advanced_settings.md](advanced_settings.md). The minimum viable settings above is enough to run notebook 1; layer on advanced features once that's working.
 
 ### B.5 Run notebook 1 (Assemble)
 
-Open [`01-assemble.ipynb`](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/01-assemble.ipynb), set `locality = "<your-slug>"`, and run cells from the top.
+Open [`01-assemble.ipynb`](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/01-assemble.ipynb), set `locality = "<your-slug>"`, and run cells from the top.
 
 **What to watch for:**
 
@@ -301,6 +301,7 @@ Open [`01-assemble.ipynb`](https://github.com/landeconomics/openavmkit/blob/mast
 - **`tag_model_groups_sup` output.** It prints how many parcels landed in each model group. If you see "0 parcels" for a group you expected, your filter doesn't match. If parcels are landing in `Exempt` you didn't intend, your filters aren't catching them.
 - **`examine_sup`**. Spot-check non-null counts for every field you mapped. Fields that are mostly null might be wrongly mapped or might genuinely be sparse — investigate before relying on them in a model.
 - **The `out/look/*.parquet` files**. Drop them into QGIS, ArcGIS, or [Felt](https://felt.com/) and confirm parcels render in the right place with sensible attributes.
+- **Don't trust class/use-code labels at face value — verify them empirically.** Assessor classification codes routinely mislead: a code named `…-LAND` may actually sit on an *improved* parcel; a "qualified" sale may be a bulk transfer; a per-unit field may be a share or the whole-parcel figure repeated. Before you key model groups, vacancy, or land size off a coded field, **sample it**: check its distinct values, and within natural groups (building, subdivision, deed) check sums and correlations against physical fields. *Example:* to confirm a per-unit land figure is a real pro-rated share, verify it sums to the parent parcel and correlates with floor area — rather than assuming the column name is honest. Trust the data's behavior, not its label.
 
 **Common failure modes:**
 
@@ -316,7 +317,7 @@ When something is wrong, the fix is **almost always in `settings.json`**. Edit t
 
 ### B.6 Run notebook 2 (Clean)
 
-Open [`02-clean.ipynb`](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/02-clean.ipynb).
+Open [`02-clean.ipynb`](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/02-clean.ipynb).
 
 **What this notebook is doing:**
 
@@ -329,7 +330,7 @@ Open [`02-clean.ipynb`](https://github.com/landeconomics/openavmkit/blob/master/
 
 ### B.7 Run notebook 3 (Model)
 
-Open [`03-model.ipynb`](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/03-model.ipynb).
+Open [`03-model.ipynb`](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/03-model.ipynb).
 
 **What this notebook is doing:**
 
@@ -340,7 +341,7 @@ Open [`03-model.ipynb`](https://github.com/landeconomics/openavmkit/blob/master/
     - **Predictions** — the central output.
     - **`params_<subset>.csv`** — per-feature parameters (regression coefficients for linear; SHAP-normalized for tree-based). "What is each feature's per-unit effect?" For MRA the file carries two columns — `coefficient` and `error` (the regression standard error) — so you can read both the effect and its uncertainty.
     - **`contributions_<subset>.csv`** — per-feature contributions (coef × value for linear; raw SHAP for tree-based). "How much did each feature contribute to this row's prediction?"
-- **In-notebook metric tables.** Alongside the on-disk artifacts, each run prints a per-model summary table with `count`, `MAPE`, `MSE`, `RMSE`, `m.ratio`, `avg.ratio`, `VEI`, `Slope`. `VEI` (Vertical Equity Index) flags regressive vs. progressive valuation; see the glossary in [§ B.8](#b8-run-notebook-4-assessment-quality).
+- **Ensemble output.** The `ensemble/` folder reassembles its own `params_<subset>.csv` / `contributions_<subset>.csv` from the member models (mean and median ensembles average the members' contributions per row; local passes through the selected model's), so the combined prediction stays interpretable. It also writes `ensemble_meta.json` recording which type (`mean`/`median`/`local`) and members produced it. Alongside the on-disk artifacts, each run prints a per-model summary table with `count`, `MAPE`, `MSE`, `RMSE`, `m.ratio`, `avg.ratio`, `VEI`, `Slope`. `VEI` (Vertical Equity Index) flags regressive vs. progressive valuation; see the glossary in [§ B.8](#b8-run-notebook-4-assessment-quality).
 
 #### `try_models` vs `finalize_models` — iterate fast, then commit
 
@@ -358,7 +359,7 @@ The reason these are separate functions is purely **performance**: writing all t
 
 If your goal is reproducibility (the same input produces the same output and you want it persisted), call `finalize_models`. If you're still in the explore-and-tweak phase, use `try_models` to keep the cycle fast.
 
-For configuring which models run for which model groups, see [advanced_settings.md § 6](advanced_settings.md#6-modeling-control). For wiring up a new model class, see [AGENTS.md § 7](https://github.com/landeconomics/openavmkit/blob/master/AGENTS.md).
+For configuring which models run for which model groups, see [advanced_settings.md § 6](advanced_settings.md#6-modeling-control). For wiring up a new model class, see [AGENTS.md § 7](https://github.com/larsiusprime/openavmkit/blob/master/AGENTS.md).
 
 #### Modeling best practices
 
@@ -469,7 +470,7 @@ This one's important enough to call out in bold:
 
 **Model on `bldg_age_years` or `bldg_effective_age_years`. Never on `bldg_year_built` or `bldg_effective_year_built`.**
 
-The flow is: **load** the year-built field from your raw data (in `data.load.<id>.load`) → OpenAVMKit's cleaning step automatically derives `bldg_age_years` from it by subtracting `bldg_year_built` from the year of your `valuation_date` (see `_fill_unknown_values` in [openavmkit/cleaning.py](https://github.com/landeconomics/openavmkit/blob/master/openavmkit/cleaning.py)) → **model** on the derived `bldg_age_years`.
+The flow is: **load** the year-built field from your raw data (in `data.load.<id>.load`) → OpenAVMKit's cleaning step automatically derives `bldg_age_years` from it by subtracting `bldg_year_built` from the year of your `valuation_date` (see `_fill_unknown_values` in [openavmkit/cleaning.py](https://github.com/larsiusprime/openavmkit/blob/master/openavmkit/cleaning.py)) → **model** on the derived `bldg_age_years`.
 
 Why year-built is wrong as a model variable:
 
@@ -485,7 +486,7 @@ Why year-built is wrong as a model variable:
 
 ### B.8 Run notebook 4 (Assessment quality)
 
-Open [`assessment_quality.ipynb`](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/assessment_quality.ipynb).
+Open [`assessment_quality.ipynb`](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/assessment_quality.ipynb).
 
 **What this notebook is doing:**
 
@@ -537,8 +538,9 @@ Regardless of whether sales chasing is in play, the actual outliers driving the 
         - **Invalid sale that scrutiny missed**: family transfer, forced sale, quitclaim deed. Check the raw deed/qualification flag in the assessor file — many jurisdictions publish flags ("disqualified — life estate reservation", "non-warranty deed", etc.) that a separately-published "qualified sales" file may nonetheless leak. **Cross-validate the qualified-sales file against the parcel-level disqualification flag.**
         - **Distressed sale not flagged**: foreclosure, short sale.
         - **Token-consideration transfer**: $1, $10, "ten dollars and other valuable consideration." A simple price floor (e.g. exclude sales below $10K for SFR) catches these without harming legitimate transactions.
+        - **Price disagrees with the recorded transfer tax**: where the jurisdiction records a documentary / transfer-tax fee proportional to consideration (e.g. Colorado's $0.01 per $100 → `doc_fee = sale_price × 0.0001`), cross-check `sale_price` against it. A fee of zero or one wildly inconsistent with the stated price flags a nominal/exempt transfer or a data-entry error — a cheap, jurisdiction-agnostic sanity check independent of any qualification flag.
     - **Under-prediction tail (ratio < 0.5)** — sale was higher than the parcel "should be" worth. Common causes:
-        - **Multi-parcel sale**: one sale_price covering N parcels, recorded against one. Check whether `deed_book + deed_page` is shared with other sales.
+        - **Multi-parcel sale**: one sale_price covering N parcels, recorded against one. Check whether `deed_book + deed_page` is shared with other sales — and, if the assessor publishes a free-text sale-remark field, scan it: bulk deeds are frequently labeled there outright (e.g. "MULTI-SALE INCLUDES…", "SALE INCLUDES SCHEDULES …"). A remark scan often catches bulk sales that share no obvious deed key.
         - **Misclassification**: parcel actually commercial / multifamily / mixed-use but tagged single_family.
         - **Genuine luxury**: high-end home with features the model can't see (custom finishes, view, prestige). Consider a luxury model_group or an explicit indicator (assessor grade letter, age + lot size, neighborhood premium).
     - **Both tails simultaneously** + no obvious pattern: possibly a bad fill rule converting plausible NaN into a constant that the model anchors on.
@@ -609,8 +611,8 @@ You now have a working AVM. To go further:
 - **[models_reference.md](models_reference.md)** — every model engine: invocation, name-vs-engine dispatch, multiple variants of the same engine, settings, when to use each.
 - **[recipe.md](recipe.md)** — every public function organized by pipeline stage.
 - **[config.md](config.md)** — environment-level config: cloud storage credentials, Census API key, PDF report generation.
-- **[AGENTS.md](https://github.com/landeconomics/openavmkit/blob/master/AGENTS.md)** — extending OpenAVMKit (new models, new equity studies, new enrichment sources).
+- **[AGENTS.md](https://github.com/larsiusprime/openavmkit/blob/master/AGENTS.md)** — extending OpenAVMKit (new models, new equity studies, new enrichment sources).
 - **Canonical examples to learn from** — read these settings files when you want to see how something is done in practice:
-    - [`us-nc-guilford`](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/data/us-nc-guilford/in/settings.json) — Guilford County, NC
-    - [`us-va-petersburgcity`](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/data/us-va-petersburgcity/in/settings.json) — Petersburg City, VA
-    - [`us-pa-philadelphia`](https://github.com/landeconomics/openavmkit/blob/master/notebooks/pipeline/data/us-pa-philadelphia/in/settings.json) — Philadelphia, PA
+    - [`us-nc-guilford`](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/data/us-nc-guilford/in/settings.json) — Guilford County, NC
+    - [`us-va-petersburgcity`](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/data/us-va-petersburgcity/in/settings.json) — Petersburg City, VA
+    - [`us-pa-philadelphia`](https://github.com/larsiusprime/openavmkit/blob/master/notebooks/pipeline/data/us-pa-philadelphia/in/settings.json) — Philadelphia, PA

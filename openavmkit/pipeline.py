@@ -953,6 +953,60 @@ def fill_unknown_values_sup(
     return openavmkit.cleaning.fill_unknown_values_sup(sup, settings)
 
 
+def collapse_sparse_categories_sup(
+    sup: SalesUniversePair, settings: dict
+) -> SalesUniversePair:
+    """Collapse rare categorical values into a per-field replacement bucket.
+
+    Reads ``data.process.collapse_sparse_categories`` from ``settings`` and,
+    for each configured field, replaces any category whose row count falls
+    below ``sales_min`` in the hydrated sales set OR below ``univ_min`` in
+    the universe set with the configured ``replacement_value`` (default
+    ``"Other"``).
+
+    The same mapping is applied to both the sales and universe DataFrames
+    so downstream modeling and ratio-study artifacts see a single, consistent
+    vocabulary. Fields where fewer than two categories would be collapsed
+    are left untouched (renaming a single category buys nothing).
+
+    Settings shape::
+
+        "data": {
+          "process": {
+            "collapse_sparse_categories": {
+              "roof_material": {"sales_min": 2, "univ_min": 5},
+              "roof_shape":    {"sales_min": 2, "univ_min": 5,
+                                "replacement_value": "Other Shape"}
+            }
+          }
+        }
+
+    Per-field rules:
+        - ``sales_min`` and ``univ_min`` are required (else ``ValueError``).
+        - ``replacement_value`` is optional; defaults to ``"Other"``.
+        - The field must be declared in ``field_classification.*.categorical``
+          (else ``ValueError``).
+
+    Parameters
+    ----------
+    sup : SalesUniversePair
+        The SalesUniversePair containing sales and universe data.
+    settings : dict
+        The settings dictionary.
+
+    Returns
+    -------
+    SalesUniversePair
+        The updated SalesUniversePair with sparse categories collapsed.
+
+    Raises
+    ------
+    ValueError
+        If a configured field is misconfigured or unknown.
+    """
+    return openavmkit.cleaning.collapse_sparse_categories_sup(sup, settings)
+
+
 # Clustering stuff
 
 
@@ -1793,10 +1847,34 @@ def identify_outliers(
                     "local_land_sales"
                 ]
                 put_at_end = ["address", location]
-                
+
+                # Some of these opinionated front/end columns may be absent (most commonly
+                # 'address', when no address field was mapped in settings). Warn loudly but
+                # don't crash -- omit the missing columns and print the table anyway.
+                desired = [c for c in (put_at_front + put_at_end) if c is not None]
+                missing = [c for c in dict.fromkeys(desired) if c not in dfm.columns]
+                if missing:
+                    msg = (
+                        f"identify_outliers: preferred columns missing from the data and omitted "
+                        f"from {outpath}: {missing}."
+                    )
+                    if "address" in missing:
+                        msg += (
+                            " In particular 'address' is not present -- the outlier tables will have"
+                            " no human-readable address column. Map an 'address' field in your"
+                            " settings (data.load.<source>.load.address, or compose one in"
+                            " preprocessing) to fix this."
+                        )
+                    warnings.warn(msg)
+                put_at_front = [c for c in put_at_front if c in dfm.columns]
+                put_at_end = [c for c in put_at_end if c in dfm.columns]
+
                 cols = [col for col in cols if col not in put_at_front and col not in put_at_end and col in dfm and col is not None]
                 cols = put_at_front + cols + put_at_end
-                
+                # de-duplicate, preserving order ('address' is intentionally listed in both
+                # put_at_front and put_at_end).
+                cols = list(dict.fromkeys(cols))
+
                 dfm = dfm[cols]
                 
                 os.makedirs(outdir, exist_ok=True)

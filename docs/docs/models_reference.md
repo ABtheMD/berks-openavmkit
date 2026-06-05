@@ -171,7 +171,7 @@ By default, the entries under `modeling.models.<stage>` apply to **every** model
 
 Resolution: for each model group, OpenAVMKit first checks whether `modeling.models.<stage>.<model_group_id>` exists. If it does, that nested dict is used in place of the top-level one (same shape — `default` plus model-name entries). If it doesn't, the top-level entries apply. There is **no merging** between the override block and the top level: the override replaces it wholesale for that model group, so include every model entry you want to run there.
 
-- **Source** — see `_run_models`, `_prepare_ds`, `get_variable_recommendations`, and `get_model_location` in [openavmkit/benchmark.py](https://github.com/landeconomics/openavmkit/blob/master/openavmkit/benchmark.py); all four do `model_entries.get(model_group, model_entries)`.
+- **Source** — see `_run_models`, `_prepare_ds`, `get_variable_recommendations`, and `get_model_location` in [openavmkit/benchmark.py](https://github.com/larsiusprime/openavmkit/blob/master/openavmkit/benchmark.py); all four do `model_entries.get(model_group, model_entries)`.
 - **When to use** — different model groups need substantively different feature sets (e.g. single-family wants neighborhood encodings; vacant-land wants only land features), or you want to tune trees harder on one group than another.
 - **When not to use** — small per-entry tweaks; just override `ind_vars` on the specific model entry at the top level if every group is otherwise the same.
 
@@ -186,7 +186,7 @@ These fields can appear on any model entry under `modeling.models.<stage>.<name>
 | `model` | string | (model name) | Which engine to use. See [§ 1.1](#11-model-name-vs-engine). |
 | `ind_vars` | list of strings | (from `default`) | Independent variables to feed the model. |
 | `interactions` | dict | empty | Variable-interaction config (mostly relevant for MRA). |
-| `locations` | list of strings | from `field_classification.important.locations` | Location field names. Required for `local_area` and `multi_mra`. |
+| `locations` | list of strings | from `field_classification.important.locations` | Location field names. Required for `local_area` and `multi_mra`. **Must NOT be a cardinality-collapsed field** — collapsing a location merges unrelated zones into `"Other"` and corrupts per-location fits; see [advanced_settings.md § 5.4](advanced_settings.md#54-dataprocesscollapse_sparse_categories). |
 | `dep_var` | string | sale price field | Override the dependent variable. |
 | `dep_var_test` | string | same as `dep_var` | Override the dependent variable used for test-set evaluation. |
 | `n_trials` | int | 50 | Number of Optuna trials for tree-based hyperparameter tuning. |
@@ -232,6 +232,18 @@ Production-grade tree-based ensembles. Handle nonlinearities, interactions, and 
 - **Native spatial awareness**: no — feed location via `latitude_norm`/`longitude_norm`, polar coords, or categorical region fields.
 - **When to use**: most production AVM workloads. Often the strongest single-model performers.
 - **When not to use**: very small training sets; when interpretability is a hard requirement.
+
+#### `ngboost` — Probabilistic gradient boosting (NGBoost)
+
+Natural-gradient boosting that predicts a full probability distribution per parcel, not just a point value. The distribution **mean** is used as the prediction (so it slots in like the other engines), and the per-parcel predictive **standard deviation** is written out as an extra `prediction_std` column on the universe output (and merged onto sales by `key`), following the same per-parcel pattern as `spatial_lag` confidence.
+
+- **Accepts**: `ind_vars`, `n_trials`.
+- **Hyperparameter tuning**: yes, via Optuna (`learning_rate`, `n_estimators`, `minibatch_frac`, base-learner `max_depth`). Tuned parameters cached at `<outpath>/<slug>_params.json`. NGBoost's natural-gradient boosting is **notably slower** than xgboost/lightgbm/catboost — keep `n_trials` small (e.g. 5).
+- **Categoricals**: not native. Its sklearn tree base learner is numeric-only, so categoricals are encoded to integer codes internally (same encoding used for SHAP).
+- **Native spatial awareness**: no — feed location via `latitude_norm`/`longitude_norm`, polar coords, or categorical region fields (as with the other tree engines).
+- **Params / contributions**: emitted via **exact tree-SHAP**. Although SHAP's `TreeExplainer` has no native NGBoost support, NGBoost's mean is an additive ensemble of per-stage trees, so its SHAP is computed exactly as the weighted sum of per-tree explanations. Standard `params_<subset>.csv` / `contributions_<subset>.csv` describe the **point estimate** (so NGBoost is a full ensemble member). A parallel `params_std_<subset>.csv` / `contributions_std_<subset>.csv` describe what drives the **predictive uncertainty** — note these are in **log-std space** (`base + Σ contributions = log(std)`), since the decomposition is additive on `logscale`, not on the raw std.
+- **When to use**: when you want calibrated per-parcel uncertainty alongside the point estimate.
+- **When not to use**: when SHAP attributions are required, or when training time is tight.
 
 #### `gwr` — Geographic Weighted Regression
 
@@ -327,16 +339,22 @@ Random predictions (uniform or normal-distributed). Establishes what "literally 
 
 ### 3.4 Special: ensemble
 
-`ensemble` is not invoked through `modeling.models` — it runs automatically after all the configured models, averaging their predictions. Configure under `modeling.instructions.<stage>.ensemble`:
+`ensemble` is not invoked through `modeling.models` — it runs automatically after all the configured models, combining their predictions. Configure under `modeling.instructions.<stage>.ensemble`:
 
 ```json
 "main": {
     "run": ["mra", "xgboost", "gwr"],
-    "ensemble": { "type": "default" }
+    "ensemble": { "type": "median" }
 }
 ```
 
-`type: "default"` does a global greedy backward-elimination, then combines the surviving subset via per-row **median** (not mean — median is robust to a single outlier prediction). `type: "local"` (only for `main`) picks the *single best* model per location at predict time — no combining; one model wins per neighborhood. See [advanced_settings.md → `modeling.instructions.<stage>.ensemble`](advanced_settings.md#modelinginstructionsmainvacantensemble) for full configuration including the `locations` list.
+Three combination strategies:
+
+- **`type: "median"`** (aka `"default"`, the value used when `type` is omitted) — global greedy backward-elimination, then combines the surviving subset via per-row **median** (robust to a single model going wild on a parcel).
+- **`type: "mean"`** — identical greedy selection, but combines via per-row **mean** (every surviving model pulls proportionally).
+- **`type: "local"`** (only for `main`) — picks the *single best* model per location at predict time; no combining, one model wins per neighborhood.
+
+All three also **reassemble per-feature `params_<subset>.csv` / `contributions_<subset>.csv`** for the ensemble itself (and stamp `ensemble_meta.json`), so the ensemble is as interpretable as the individual models — see [tutorial.md § per-model output](tutorial.md). See [advanced_settings.md → `modeling.instructions.<stage>.ensemble`](advanced_settings.md#modelinginstructionsmainvacantensemble) for full configuration including the `locations` list.
 
 ---
 
@@ -400,6 +418,6 @@ After a run, compare the test-set metrics across `xgboost_rich`, `xgboost_lean`,
 - [Tutorial § B.7 → `try_models` vs `finalize_models`](tutorial.md#try_models-vs-finalize_models-iterate-fast-then-commit) — workflow for iterating
 - [Advanced settings § 6 — Modeling control](advanced_settings.md#6-modeling-control) — `run` lists, per-group skip, feature-selection thresholds
 - [Advanced settings § 8.4 — Saved model parameters](advanced_settings.md#84-saved-model-parameters-different-semantics) — caching tuned hyperparameters
-- [AGENTS.md § 7 → Adding a new model](https://github.com/landeconomics/openavmkit/blob/master/AGENTS.md) — for contributors wiring up a new engine
-- [openavmkit/utilities/modeling.py](https://github.com/landeconomics/openavmkit/blob/master/openavmkit/utilities/modeling.py) — model class definitions
-- [openavmkit/benchmark.py](https://github.com/landeconomics/openavmkit/blob/master/openavmkit/benchmark.py) — dispatch and orchestration
+- [AGENTS.md § 7 → Adding a new model](https://github.com/larsiusprime/openavmkit/blob/master/AGENTS.md) — for contributors wiring up a new engine
+- [openavmkit/utilities/modeling.py](https://github.com/larsiusprime/openavmkit/blob/master/openavmkit/utilities/modeling.py) — model class definitions
+- [openavmkit/benchmark.py](https://github.com/larsiusprime/openavmkit/blob/master/openavmkit/benchmark.py) — dispatch and orchestration
