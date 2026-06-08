@@ -2,10 +2,15 @@
 
 **Generated:** 2026-06-03 (residential model enriched in two passes same day: +CAMA
 characteristics, then +`school_district`/grouped land use — see §3.1)
+**Revised:** 2026-06-05 — **re-validated on openavmkit v0.6.0**; figures reproduce within
+rounding (MRA COD 15.7/16.3 vs 15.8/16.3), and the manual top-30 land-use grouping was
+replaced by the built-in `collapse_sparse_categories` (78 levels + OTHER, equivalent result).
+Added the v0.6.0 **Vertical Equity Index (VEI)** — see §3.1 / §5.6.
 **Locality:** `us-pa-berks` (Berks County, Pennsylvania)
 **Tool:** OpenAVMKit pipeline (notebooks 01-assemble → 02-clean → 03-model), full-county run
 **Valuation date:** 2026-01-01
-**Build:** settings-generator branch @ commit `49fca01`; openavmkit `0.0.post1.dev756+g1bf0d4d22`
+**Build:** `feature/settings-generator` @ merge `0df1e63` (openavmkit **v0.6.0**, tag `v0.6.0`).
+Original run was on `0.0.post1.dev756+g1bf0d4d22`.
 
 ---
 
@@ -96,12 +101,22 @@ top-30 `land_use_group`. The earlier 16- and 3-variable runs are described in th
 *IAAO targets: median ratio 0.90–1.10; COD ≤ 15 (single-family); PRD 0.98–1.03.
 All figures `max_trim = 0.1`, ratios vs time-adjusted sale price.*
 
+**Vertical equity (VEI, new in v0.6.0).** The Vertical Equity Index measures how the
+assessment ratio drifts across the value spectrum (0 = perfect vertical equity; sign follows
+PRD): **assessor +43.2, MRA −11.2, ensemble +0.8**. This is the most striking equity result —
+PRD rated the assessor roll as fine (0.98), but **VEI reveals large vertical inequity (≈43)
+that PRD masked, and the MRA cuts it ~4× (to ≈11)**. So the MRA isn't only tighter (COD) and
+re-leveled (median) — it is substantially more *vertically equitable*. (Treat the VEI
+magnitudes as openavmkit-scale, directionally consistent with PRD, not absolute IAAO
+thresholds. The ensemble's VEI ≈0.8 looks best but it remains under-leveled at median 0.65,
+so the MRA is still the production model.)
+
 **The MRA beats the county's own roll on uniformity** (study COD 15.8 vs the assessor baseline's
 17.7) *and* re-levels it to full market (median 0.99 vs 0.31), with PRD in spec (1.02). The study
 COD now sits essentially at the IAAO ≤15 single-family target; the holdout (16.3) is within a
-point. Adding `school_district` tightened between-district equity sharply (§7), and grouping the
-land-use code cut the model from 195 to 94 coefficients (155 → 28 land-use dummies) with no loss
-of accuracy.
+point. Adding `school_district` tightened between-district equity sharply (§7), and collapsing
+the 407-level land-use code (via v0.6.0 `collapse_sparse_categories`: 330 rare codes → OTHER,
+78 levels kept) removed the sparse-category noise with no loss of accuracy.
 
 > **Ensemble caveat.** The `ensemble` blend posts an even lower COD (14.9 study / 15.8 holdout)
 > but its **median ratio is 0.65** — it is dragged off-level because it averages the well-leveled
