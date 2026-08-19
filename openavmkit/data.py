@@ -4410,7 +4410,9 @@ def _merge_dict_of_dfs(
             )
             continue
         child_fields = conflicts[base_field]
-        if len(child_fields) > 1:
+        # conflicts[] holds only the suffixed child columns (the base is not in the
+        # list), so a single secondary source is a valid reconciliation target.
+        if len(child_fields) >= 1:
             # TODO: remove this when this becomes default pandas behavior
             old_value = pd.get_option("future.no_silent_downcasting")
             pd.set_option("future.no_silent_downcasting", True)

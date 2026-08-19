@@ -1,6 +1,12 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Bug fixes
+- Fix merge reconciliation off-by-one in `_merge_dict_of_dfs`: when exactly one later source carried a conflicting column, its values were silently dropped instead of filling the base column's gaps (two or more later sources already filled). `data.process.reconcile` entries with a single source id now work; default conflict handling is "first source owns the column, later sources fill its gaps in merge order"
+- Seed Optuna's TPE sampler with each tuner's `random_state` and run trials serially so hyperparameter searches are reproducible
+
 ## [0.6.0] - 2026-06-05
 
 ### New test jurisdictions
