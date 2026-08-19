@@ -99,9 +99,14 @@ def _tune_xgboost(
         return mape  # Optuna minimizes, so return the MAPE directly
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    study = optuna.create_study(direction="minimize")
+    study = optuna.create_study(
+        direction="minimize",
+        sampler=optuna.samplers.TPESampler(seed=random_state),
+    )
+    # n_jobs=1: the learner already parallelizes each trial; serial trials keep the
+    # seeded sampler reproducible (Optuna is not reproducible with n_jobs>1).
     study.optimize(
-        objective, n_trials=n_trials, n_jobs=-1, callbacks=[_plateau_callback]
+        objective, n_trials=n_trials, n_jobs=1, callbacks=[_plateau_callback]
     )
     if verbose:
         print(
@@ -192,11 +197,15 @@ def _tune_lightgbm(
     # Run Bayesian Optimization with Optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     study = optuna.create_study(
-        direction="minimize", pruner=optuna.pruners.MedianPruner()
+        direction="minimize",
+        pruner=optuna.pruners.MedianPruner(),
+        sampler=optuna.samplers.TPESampler(seed=random_state),
     )
+    # n_jobs=1: LightGBM already parallelizes each trial; serial trials keep the
+    # seeded sampler reproducible (Optuna is not reproducible with n_jobs>1).
     study.optimize(
-        objective, n_trials=n_trials, n_jobs=-1, callbacks=[_plateau_callback]
-    )  # Use parallelism if available
+        objective, n_trials=n_trials, n_jobs=1, callbacks=[_plateau_callback]
+    )
 
     if verbose:
         print(
@@ -280,6 +289,7 @@ def _tune_catboost(
         pruner=optuna.pruners.MedianPruner(
             n_startup_trials=15, n_warmup_steps=100, interval_steps=10
         ),
+        sampler=optuna.samplers.TPESampler(seed=random_state),
     )
 
     study.optimize(objective, n_trials=n_trials, n_jobs=1)
@@ -368,7 +378,10 @@ def _tune_ngboost(
         return mape
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    study = optuna.create_study(direction="minimize")
+    study = optuna.create_study(
+        direction="minimize",
+        sampler=optuna.samplers.TPESampler(seed=random_state),
+    )
     # NGBoost training is not thread-safe enough for n_jobs=-1; tune serially.
     study.optimize(objective, n_trials=n_trials, n_jobs=1, callbacks=[_plateau_callback])
 
