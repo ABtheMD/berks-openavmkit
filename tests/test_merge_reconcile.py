@@ -38,3 +38,13 @@ def test_first_source_value_is_not_overwritten_by_later_source():
     frames["resi"] = pd.DataFrame({"key": ["a"], "bldg_year_built": [1999.0]})  # conflicts with master's 1950
     out = _merge_dict_of_dfs(frames, ["master", "resi"], {"data": {"process": {}}}, required_key="key")
     assert out.set_index("key")["bldg_year_built"]["a"] == 1950.0
+
+
+def test_reconcile_ignores_sources_absent_from_this_merge():
+    # data.process.reconcile is global (applies to the universe AND sales merges); a source
+    # id that does not participate in a given merge must be skipped, not raise.
+    frames = _frames()
+    settings = {"data": {"process": {"reconcile": {"bldg_year_built": ["resi"]}}}}
+    out = _merge_dict_of_dfs({"master": frames["master"]}, ["master"], settings, required_key="key")
+    got = out.set_index("key")["bldg_year_built"]
+    assert got["a"] == 1950.0 and np.isnan(got["b"])
