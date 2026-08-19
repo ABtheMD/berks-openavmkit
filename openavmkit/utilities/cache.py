@@ -12,6 +12,8 @@ import os
 import json
 import pickle
 
+import numpy as np
+
 import pandas as pd
 import geopandas as gpd
 
@@ -294,18 +296,26 @@ def write_cached_df(
 
             is_different = False
             if len(col_new) == len(col_orig):
-                values_equal = col_new.values == col_orig.values
-                na_equal = col_new.isna() & col_orig.isna()
+                na_new = col_new.isna().to_numpy()
+                na_orig = col_orig.isna().to_numpy()
+                na_equal = na_new & na_orig
+                both_present = ~na_new & ~na_orig
+                try:
+                    values_equal = (
+                        np.asarray(col_new.values == col_orig.values).astype(bool)
+                        & both_present
+                    )
+                except (TypeError, ValueError):
+                    values_equal = (
+                        col_new.astype(str).to_numpy() == col_orig.astype(str).to_numpy()
+                    ) & both_present
 
-                count_na_equal = na_equal.sum()
-                count_values_equal = values_equal.sum()
-
-                count_to_match = len(col_new)
-
-                all_equal = (
-                    count_na_equal == count_to_match
-                    and count_values_equal == count_to_match
-                )
+                # A column is unchanged when every row is either equal-and-present or
+                # NA-in-both. (The previous check required BOTH counts to equal the row
+                # count, which is impossible, so every column was flagged modified and
+                # re-cached — and later get_cached_df() swapped those stale copies back
+                # in for any caller whose row count and column names matched.)
+                all_equal = (int(na_equal.sum()) + int(values_equal.sum())) == len(col_new)
                 if not all_equal:
                     is_different = True
             else:

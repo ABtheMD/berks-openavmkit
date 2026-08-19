@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug fixes
 - Fix merge reconciliation off-by-one in `_merge_dict_of_dfs`: when exactly one later source carried a conflicting column, its values were silently dropped instead of filling the base column's gaps (two or more later sources already filled). `data.process.reconcile` entries with a single source id now work; default conflict handling is "first source owns the column, later sources fill its gaps in merge order"
+- Fix `write_cached_df` modified-column detection: the unchanged test required every row to be both equal AND NA (impossible), so every common column was re-cached and `get_cached_df` later swapped those stale copies back in for any caller whose row count and column names matched — resurrecting old values/dtypes after inputs changed. Unchanged columns are now left out of the `.cols` cache
 - Seed Optuna's TPE sampler with each tuner's `random_state` and run trials serially so hyperparameter searches are reproducible
 
 ## [0.6.0] - 2026-06-05
