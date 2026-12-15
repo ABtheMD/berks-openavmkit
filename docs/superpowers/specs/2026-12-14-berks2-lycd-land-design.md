@@ -280,3 +280,14 @@ shares to [0, 1].
 - Whether farm needs its own exponent or can share residential's (calibrated separately by
   default; collapse to one if farm's fit is unstable).
 - Workbook layout and styling.
+
+## Revision 2026-12-15: neighbourhood price for residential (user decision)
+
+The border smoothness check (report section 2c) found the town table made land values
+jump at 28 of 65 town borders, driven by the town median lot L. Residential now uses
+T = median time-adjusted price of the 50 nearest valid improved residential sales and
+L = the county median lot (8,276 sq ft); b and s_vac are refit on vacant sales and s_imp
+re-anchored at 25%. The density-split vacant share is retired (one share does better
+under the new T). Farm keeps the town table. The workbook computes each residential T by
+formula from sale coordinates, so the assessor can still rebuild every rate. This
+replaces "one town rate table" for residential; the rest of the spec stands.

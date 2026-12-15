@@ -1,9 +1,14 @@
 # Berks County LYCD Land Values: residential and farm (2026-12-14)
 
 **What this is.** A "Least You Can Do" (LYCD) land value for every residential and farm
-parcel in Berks County, built from a rate table that the assessor's office can rebuild
-from its own sales in a spreadsheet. It feeds the vacant-land guard and the LVT shift
-analysis.
+parcel in Berks County, built from sales by formulas that the assessor's office can
+rebuild from its own sales in a spreadsheet. It feeds the vacant-land guard and the LVT
+shift analysis.
+
+**Revised 2026-12-15: residential land now uses a neighbourhood price, not a town price**
+(section 2c). The town rate table made land values jump at town borders. Sections 1, 2, 3,
+4 and 5 show the current version; sections 2a and 2b keep the town-table figures where
+they were measured, with the neighbourhood re-runs added.
 
 - Spec: `docs/superpowers/specs/2026-12-14-berks2-lycd-land-design.md`
 - Plan: `docs/superpowers/plans/2026-12-14-berks2-lycd-land.md`
@@ -17,63 +22,72 @@ Commercial, industrial, apartment and exempt parcels keep the assessor's land va
 land = share × T × (lot / L) ^ b
 ```
 
-- **T**: the median time-adjusted price of valid improved sales in the parcel's town
-  (municipality) and class.
-- **L**: the median lot size of those same sales.
-- **Fallback:** a town with fewer than 10 sales uses its school district's T and L, and
-  failing that, the county's.
-- **b** (size exponent) comes from one straight-line fit on valid vacant sales:
-  ln(price / T) against ln(lot / L).
-- **s_vac** (vacant-lot share) is fitted at that b, separately for **built-up** vacant lots
-  (more than 40 residential parcels, itself included, within 250 m) and **other** vacant
-  lots. Each share is the exponential of the average of ln(price / T) − b × ln(lot / L)
-  over that group's vacant sales. This split was added 2026-12-15 (section 2a). Farm uses
-  one share.
+**Residential** (since 2026-12-15, section 2c):
+- **T**: the median time-adjusted price of the **50 valid improved residential sales nearest
+  the parcel** (straight-line distance between parcel centroids). Those 50 sales are also
+  the parcel's comparables.
+- **L**: one county figure, the median lot of all valid improved residential sales
+  (8,276 sq ft).
+
+**Farm** (unchanged):
+- **T**: the median price of valid improved farm sales in the parcel's town; **L**: the
+  median lot of those sales.
+- A town with fewer than 10 sales uses its school district's T and L, and failing that,
+  the county's.
+
+**Both classes:**
+- **b** (size exponent) and **s_vac** (vacant-lot share) come from one straight-line fit
+  on valid vacant sales: ln(price / T) against ln(lot / L).
 - **s_imp** (land under a house) is set so that residential land totals 25% of improved
-  market value.
+  market value. Farm uses one share for everything.
+- Vacant parcels use s_vac. Land under improved parcels uses s_imp, capped at the parcel's
+  total value.
 
-| Class | Improved sales | Rate cells | Vacant sales | b | s_vac, other | s_vac, built-up | s_imp |
-|---|---|---|---|---|---|---|---|
-| Residential | 18,622 | 93 | 337 (115 built-up) | 0.496 | 0.1066 | 0.0621 | 0.2182 |
-| Farm | 312 | 58 | 94 | 0.589 | 0.4385 | 0.4385 | 0.4385 (one share) |
+| Class | Improved sales | T from | Vacant sales | b | s_vac | s_imp |
+|---|---|---|---|---|---|---|
+| Residential | 18,622 | 50 nearest sales | 337 | 0.366 | 0.0839 | 0.1843 |
+| Farm | 312 | town table (58 cells) | 94 | 0.589 | 0.4385 | 0.4385 (one share) |
 
-Before the density split, residential used a single vacant share of 0.0887.
+The town-table version (2026-12-14 to 2026-12-15) used b = 0.496, s_imp = 0.2182, and
+vacant shares of 0.1066 (other) and 0.0621 (built-up).
 
-**Why two residential shares.** Vacant Berks lots sell for about 9% of their town's median
-house. Fitted on vacant sales alone, residential land would be only 10% of improved value.
-Two other estimates put land under homes near 25%:
+**Why two residential shares.** Vacant Berks lots sell for about 16% of the local median
+house. Fitted on vacant sales alone, land under homes would be far below what two other
+estimates find:
 - calibrated Kolbe–Yatchew (25.2%), which reads land value from improved sales;
 - the vacant-sale model applied to improved parcels (25%).
 
-The vacant-sale model is trained on the same kind of vacant sales that give LYCD 10%. It
-reaches 25% because it prices a house's lot from that lot's own features and location,
-not from a town-wide share. The assessor's split gives 30%.
+The vacant-sale model is trained on the same kind of vacant sales as LYCD. It reaches 25%
+because it prices a house's lot from that lot's own features and location. The assessor's
+split gives 30%. A developed lot carries utilities, septic, driveway and approvals that a
+raw lot does not, so land under a house uses s_imp and a vacant lot uses s_vac, the share
+its own market supports. Lots that were sold and then built on sold at about the improved
+share (section 2a).
 
-A developed lot carries utilities, septic, driveway and approvals that a raw lot does not.
-So:
+**Why one county lot size.** With L fixed for the county, land rises with lot size at the
+same rate everywhere: doubling a lot adds about 29% to its land value (b = 0.37). Under the
+town table, L was each town's median lot. A borough's small median lot then priced its edge
+parcels' land well above that of the same-sized lots across the border (section 2c).
 
-- land under a house uses s_imp;
-- a vacant lot uses s_vac, the share its own market supports, which is lower in built-up
-  areas.
-
-Both use the same town table and the same size curve. The fitted exponent of about 0.5
-means doubling a lot adds about 41% to its land value, not 100%.
-
-**How rates fall back.**
-- Residential: 130,039 of 130,107 parcels get their own town's rate, 65 use their school
-  district's, and 3 use the county's.
-- Farm: 3,123 parcels use their town's rate, 3,627 their school district's, and 335 the
-  county's. Few towns have 10 farm sales.
+**The density split is no longer used.** It was added on 2026-12-15 because built-up
+vacant lots came out 1.36× their sale prices under the town table. With the neighbourhood
+price, one vacant share does better (out-of-fold error 44.6% vs 45.5%) and is less biased
+by density (0.97 built-up, 0.89 other, against 1.09 and 0.83 with the split).
 
 **Rebuilding it.** `reports/berks2-lycd-rate-table.xlsx` holds every rate as a live
 formula over the sales:
-- `MEDIAN(IF)` per cell, `LINEST` for b, and `AVERAGEIFS` over the VacantSales residuals
-  for the two residential vacant shares (the neighbour count is a data column);
-- s_imp is a stated input;
-- the Example sheet works through one parcel.
+- **Residential T**: each vacant sale's 50 nearest sales are found by formula. The
+  distance to every sale comes from the latitude and longitude columns, `SMALL` picks the
+  50th-nearest distance, and `MEDIAN(IF)` takes the prices within it.
+- **Farm T and L, and the county L**: `MEDIAN(IF)` per cell on the RateTable sheet.
+- **b and s_vac**: `LINEST` on the Calibration sheet. s_imp is a stated input.
+- **Example sheet**: works one parcel through, including its own 50-nearest-sales T.
 
-Recalculated in LibreOffice, the workbook reproduces the Python fit to 4 decimals, and the
-example parcel matches to the cent ($127,452.11), and the two residential vacant shares match to 4 decimals. The Method sheet gives the yearly rebuild steps: one row per parcel for its latest valid sale, room for up to 50,000 sales, and vacant sales kept in per-class blocks. A Checks sheet flags any rebuild that falls outside the formulas' ranges. RateTable shows which towns are too thin to set their own rate.
+Recalculated in LibreOffice, the workbook reproduces the Python b and shares to 4
+decimals, and the example parcel to the cent ($217,440.21). The Method sheet gives the
+yearly rebuild steps: one row per parcel for its latest valid sale, with the parcel
+centroid's coordinates, and room for up to 50,000 sales. A Checks sheet flags any rebuild
+that falls outside the formulas' ranges.
 
 ## 2. Validation: held-out vacant sale prices
 
@@ -81,8 +95,9 @@ example parcel matches to the cent ($127,452.11), and the two residential vacant
 
 | Class | Basis | n | Median value ÷ sale price | Median error | COD | Log-correlation |
 |---|---|---|---|---|---|---|
-| Residential | LYCD (s_vac, density split) | 60 | 0.78 | **51.4%** | 46.9 | 0.572 |
-| | LYCD, single vacant share (2026-12-14) | 60 | 0.72 | 58.5% | 55.6 | 0.549 |
+| Residential | **LYCD, neighbourhood price** | 60 | 0.75 | **45.9%** | 44.0 | 0.603 |
+| | LYCD, town table + density split | 60 | 0.78 | 51.4% | 46.9 | 0.572 |
+| | LYCD, town table, single share | 60 | 0.72 | 58.5% | 55.6 | 0.549 |
 | | Vacant-sale model | 60 | 0.68 | 54.5% | 46.2 | 0.574 |
 | | Assessor land ÷ CLR | 60 | 1.02 | 45.1% | 44.2 | 0.680 |
 | Farm | LYCD | 18 | 1.01 | **23.0%** | 21.9 | 0.771 |
@@ -93,43 +108,37 @@ example parcel matches to the cent ($127,452.11), and the two residential vacant
 
 | Class | Basis | n | Median value ÷ sale price | Median error | COD | Log-correlation |
 |---|---|---|---|---|---|---|
-| Residential | LYCD (density split) | 337 | 0.92 | **51.2%** | 51.4 | 0.708 |
-| | LYCD, single vacant share | 337 | 0.90 | 55.1% | 53.3 | 0.688 |
+| Residential | **LYCD, neighbourhood price** | 337 | 0.90 | **44.6%** | 44.2 | 0.731 |
+| | LYCD, town table + density split | 337 | 0.92 | 51.2% | 51.4 | 0.708 |
+| | LYCD, town table, single share | 337 | 0.90 | 55.1% | 53.3 | 0.688 |
 | | Assessor land ÷ CLR | 337 | 0.88 | 52.7% | 54.9 | 0.695 |
 | | Kolbe–Yatchew calibrated (in-sample) | 288 | 0.74 | 53.5% | 52.7 | 0.563 |
-| | Kolbe–Yatchew town table (in-sample) | 337 | 0.86 | 53.3% | 55.1 | 0.708 |
 | Farm | LYCD | 94 | 0.88 | 40.6% | 36.8 | 0.398 |
 | | Assessor (Clean & Green) | 94 | 0.08 | 92.4% | 68.9 | 0.467 |
 
-- **Farm passes clearly.**
-- **With the density split, residential now passes its preset gate** (51.4%: under 55% and
-  within 5 points of the vacant-sale model's 54.5%). The assessor is still lowest on this
-  small set (45.1%). The notes below describe the single-share run of 2026-12-14.
-- **Residential (single share) failed its preset gate** (median error 55% or less, within 5 points of the
-  vacant-sale model). However, the benchmark the gate was built on no longer reproduces:
-  - The August report had the assessor at 65.4% off. On today's sales (the cleaned-up
-    valid-sale list from August 18) it is 45–53% off.
-  - Resampling the 60 gate sales gives 90% intervals for LYCD's median error minus the
-    other bases' of [−8.6, +13.1] points against the vacant-sale model and [−2, +24]
-    against the assessor.
-  - **All three residential bases are statistically tied.** Sixty vacant sales can no
-    longer tell them apart.
-  - The user accepted LYCD for residential on 2026-12-14, with the two-share decision
-    above.
-**LYCD by fallback level and lot size** (all valid vacant sales, out-of-fold). Lot
-quintiles are the universe's lot-size quintiles for the class.
+- **Both classes pass their preset gates.** Residential: 45.9%, under 55% and within 5
+  points of the vacant-sale model (54.5%).
+- **Residential LYCD now ties the assessor on the held-out 60** (45.9% vs 45.1%) and beats
+  every other basis on all 337 sales (44.6% vs the assessor's 52.7%).
+- **Sixty sales still can't separate the methods.** On the town-table version, resampling
+  gave 90% intervals 21–26 points wide for the differences between bases.
+- **History.** The town-table single share failed the gate (58.5%) on 2026-12-14. The
+  user accepted it with the two-share decision, then the density split brought it to
+  51.4%. The August report's "assessor 65.4%" benchmark no longer reproduces on today's
+  valid-sale list (45–53%).
+
+**LYCD by group** (all valid vacant sales, out-of-fold). Lot quintiles are the universe's
+lot-size quintiles for the class.
 
 | Class | Group | n | Median error | Median value ÷ sale price |
 |---|---|---|---|---|
-| Residential | own town rate | 336 | 51.2% | 0.91 |
-| | school-district rate | 1 | 50.0% | 0.50 |
-| | built-up vacant lots | 115 | 53.2% | 0.95 |
-| | other vacant lots | 222 | 48.8% | 0.88 |
-| | lot Q1 (smallest) | 46 | 63.7% | 1.27 |
-| | lot Q2 | 29 | 64.1% | 1.39 |
-| | lot Q3 | 26 | 42.7% | 1.04 |
-| | lot Q4 | 52 | 54.6% | 0.96 |
-| | lot Q5 (largest) | 184 | 46.0% | 0.85 |
+| Residential | built-up vacant lots (more than 40 residential parcels within 250 m) | 115 | 54.9% | 0.97 |
+| | other vacant lots | 222 | 42.6% | 0.89 |
+| | lot Q1 (smallest) | 46 | 55.5% | 0.79 |
+| | lot Q2 | 29 | 69.9% | 1.21 |
+| | lot Q3 | 26 | 33.2% | 1.09 |
+| | lot Q4 | 52 | 50.6% | 1.09 |
+| | lot Q5 (largest) | 184 | 42.0% | 0.86 |
 | Farm | own town rate | 46 | 40.2% | — |
 | | school-district rate | 45 | 44.3% | — |
 | | county rate | 3 | 19.5% | — |
@@ -139,20 +148,28 @@ quintiles are the universe's lot-size quintiles for the class.
 | | lot Q4 | 31 | 33.2% | 0.73 |
 | | lot Q5 (largest) | 9 | 31.6% | 0.70 |
 
-- **Large lots are undervalued, not overvalued,** in both classes (0.70–0.85). So the
-  spec's "overvalues large lots" failure does not occur. The power curve is, if anything,
-  slightly too flat at the top.
-- **Small lots are overvalued** (residential 1.27–1.39 after the density split, 1.73–1.79
-  before; farm 1.57). Small infill lots that sell are often slivers, side lots or rowhouse
-  gap lots.
+- **Residential has no strong bias by lot size or density any more.** Under the town table
+  the smallest lots ran 1.27–1.39× their prices and built-up lots needed their own share.
+- **Large lots are slightly undervalued** in both classes (0.70–0.86), so the spec's
+  "overvalues large lots" failure does not occur.
 - **Farm parcels on school-district rates do almost as well as those on town rates**
   (44.3% vs 40.2%).
-- **At s_imp,** values on vacant sales run about 2.25× sale price by design. COD and
+- **At s_imp,** values on vacant sales would run about 2.2× sale price by design. COD and
   correlation are unchanged.
 
 ## 2a. Independent checks of the two residential shares (added 2026-12-15)
 
 These are the checks the OpenAVMKit group treats as the "silver standard": land prices taken from lots that actually got built on, and from new construction. Script: `_land_silver_checks.py`; output: `out/land/land-silver-checks.json`. Medians with bootstrap 95% ranges.
+
+**The tables in this section are for the town-table version.** Re-run on the neighbourhood
+version (2026-12-15), the conclusions hold:
+- Lots that got built on: the improved share prices them at 1.23× (0.89–1.32), the vacant
+  share at 0.56×. Still-vacant lots: the vacant share prices them at 0.90×.
+- New construction: the improved share puts land at 19.9% of a new home's price (implied
+  building cost $176/sq ft); the vacant share at 9.1% ($196/sq ft). NAHB's national lot
+  share is 13.7%.
+- The density findings below led to the density split, which the neighbourhood price
+  has since made unnecessary (section 2c).
 
 **Lots sold, then built on.** These are residential sales whose current house was built in a year after the sale. At the time of sale the parcel was a vacant lot, or a house about to be cleared. Two sales priced above the town median house were dropped as probable sales of homes under construction, leaving 21.
 
@@ -238,7 +255,7 @@ The cause in built-up areas isn't established. Candidates are leftover strips an
 | One share (0.089, current) | 55.1% | 53.3 | 0.88 | 0.63 | 0.87 | 1.36 |
 | Two shares (0.107 other, 0.062 built-up) | **50.7%** | **50.6** | 1.07 | 0.75 | 0.97 | 0.93 |
 
-The result holds whether built-up starts at 25, 40 or 60 neighbours (median error 50.5–51.2%). Splitting on Reading alone does less well (COD 52.1). Applying it would cut built-up vacant land by about 30%, from $87.5M to about $61M, and raise other vacant land by about 20%, from $271M to about $326M. That is a net increase of about $29M (+8%) across the 7,745 vacant lots. **Applied 2026-12-15** (the user approved it). See section 1 for the method, section 2 for validation, and section 5 for the LVT effect. On the county residential scorecard (all 18,959 residential sales) it moves COD from 13.57 to 13.41 and PRB from −0.148 to −0.132; land under homes and all farm values are unchanged.
+The result holds whether built-up starts at 25, 40 or 60 neighbours (median error 50.5–51.2%). Splitting on Reading alone does less well (COD 52.1). Applying it would cut built-up vacant land by about 30%, from $87.5M to about $61M, and raise other vacant land by about 20%, from $271M to about $326M. That is a net increase of about $29M (+8%) across the 7,745 vacant lots. **Applied 2026-12-15** (the user approved it), **then retired the same day** when the neighbourhood price removed the built-up bias (section 2c). See section 1 for the method, section 2 for validation, and section 5 for the LVT effect. On the county residential scorecard (all 18,959 residential sales) it moves COD from 13.57 to 13.41 and PRB from −0.148 to −0.132; land under homes and all farm values are unchanged.
 
 ## 2b. Out-of-time check: sales after the data pull (added 2026-12-15)
 
@@ -270,6 +287,9 @@ The screen uses no assessed or modeled value, so it shouldn't favour any one met
 | — built-up lots: LYCD | 13 | 110.5% | 2.11 | 86.5 | 0.543 |
 | — other lots: LYCD | 17 | 44.4% | 1.19 | 49.2 | 0.370 |
 | Vacant farm (all methods) | 4 | — | — | — | — |
+| Vacant residential: **LYCD, neighbourhood price** | 30 | 72.3% | 1.63 | 67.5 | 0.528 |
+| — built-up lots | 13 | 79.6% | 1.72 | 82.4 | 0.309 |
+| — other lots | 17 | 62.5% | 1.62 | 50.9 | 0.505 |
 
 **What it shows**
 - **The improved-home model hasn't gone stale.** On sales it never saw, the error is 11.4%, against
@@ -283,18 +303,90 @@ The screen uses no assessed or modeled value, so it shouldn't favour any one met
   gap lots that drove the density split. Too few, and too unscreened, to move the 0.062 share now.
 - **Farm: 4 sales**, which can't support any conclusion.
 
+**The neighbourhood version does worse on these 30 sales** (re-run 2026-12-15; the rows
+above the bold ones are the town-table values as measured). Its median error is 11 points
+higher than the town table's (72.3% vs 61.2%), but the 90% resampling range runs from 8
+points better to 39 points worse. On the 18 sales of $25,000 or more it is 61% vs 47%
+(range −9 to +25). The gap comes from mid-sized rural lots, which the neighbourhood
+version values about 1.5–2× higher. On STEB-valid sales such lots are not overvalued
+(section 2: 0.86–1.09 by lot quintile, 0.89 for non-built-up lots). Twelve of the 30
+sales are under $25,000 for lots of up to 6 acres. On those, both LYCD versions and the
+vacant-sale model come out 4.5–5.7× the price, and they are probably what the stand-in
+screen leaks. This is the first thing to check
+when real codes arrive.
+
 **Next step.** Re-run this check once the county posts July–December STEB files, replacing the
 stand-in screen with the real codes. A full refit isn't needed on this evidence.
+
+## 2c. Border smoothness and the neighbourhood price (added 2026-12-15)
+
+Scripts: `_lycd_smoothness.py` (output `out/land/lycd-smoothness.json` and
+`lycd-smoothness-pairs.csv`) and `_lycd_smooth_variants.py`
+(`out/land/lycd-smooth-variants.json`).
+
+**The test.** For each pair of neighbouring towns, take the improved residential parcels
+within 300 m of the other town and compare the land share of modeled value on the two
+sides (median of logs). A fair land value shouldn't make that share jump at a municipal
+line unless the market does. Pairs with at least 20 parcels a side: 65. A jump of more
+than 25% is flagged.
+
+**The town table failed it.** It flagged 28 of the 65 borders, against 17 for the
+assessor's 1994 split. The worst was Hamburg–Windsor: homes on both sides are worth about
+the same, but LYCD land was 4.8× higher on the Hamburg side. Others: Amity–Earl,
+Colebrookdale–Earl, Alsace–Lower Alsace, Brecknock–Cumru, Alsace–Muhlenberg.
+
+**The cause was the town median lot L,** not the town price T. Across borders, the
+land-share jump correlated −0.64 with the jump in L and only −0.31 with the jump in T. Hamburg's median lot is
+4,356 sq ft and Windsor's 22,651. A Hamburg edge parcel with a Windsor-sized lot counted
+as large for its town, so its land was priced up.
+
+**Variants tested** (residential; each refit out of fold on the 337 vacant sales with the
+density split, then anchored at 25%):
+
+| Version | Borders flagged | Typical jump | Vacant-sale error | COD |
+|---|---|---|---|---|
+| Town price, town lot size (town table) | 28 | 0.21 | 51.2% | 51 |
+| Town price, county lot size | 39 | 0.27 | 43.1% | 42 |
+| Town price, local lot size (200 nearest homes) | 34 | 0.23 | 51.8% | 50 |
+| Local price and local lot size (50 nearest sales) | 13 | 0.09 | 51.1% | 53 |
+| **Local price (50 nearest sales), county lot size** | **12** | **0.10** | **45.5%** | **45** |
+| Assessor 1994 split (benchmark) | 17 | 0.10 | — | — |
+
+The last version is robust to the neighbourhood size: 25, 50, 100 or 200 nearest sales
+give 45–47% error and 12–17 flagged borders. **The user approved the switch on
+2026-12-15.** Farm keeps the town table, because the nearest-sales price did slightly
+worse there (42.9% vs 40.6% error on 94 farm vacant sales).
+
+**After the switch** (with one vacant share, section 1): 12 borders flagged, a median jump
+of 0.102 (the assessor's is 0.102), and land jumps that track value jumps (correlation
+0.76, up from 0.45). The largest remaining jumps:
+- Hamburg–Windsor: land 2.3× higher on the Hamburg side, down from 4.8×.
+- Colebrookdale–Douglass.
+- Lower Alsace–Reading.
+
+**Where the land moved.** Land as a share of modeled value, improved residential parcels:
+
+| Area | Parcels | Median lot | Town table | Neighbourhood price | Vacant-sale model | Assessor |
+|---|---|---|---|---|---|---|
+| Reading city | 21,516 | 1,742 sq ft | 22.8% | **11.5%** | 12.3% | 30.6% |
+| Rest of county, lots under 8,000 sq ft | 28,588 | 4,356 sq ft | 18.8% | **15.4%** | 22.2% | 30.5% |
+| Rest of county, lots of 8,000 sq ft or more | 72,258 | 20,038 sq ft | 26.8% | **29.1%** | 27.2% | 29.5% |
+
+The town table gave Reading's rowhouse lots the same share as an average Reading lot,
+because each town's own median lot set the curve. Measured against one county lot size,
+Reading's small lots carry much less land. The vacant-sale model, fitted separately,
+lands within a point of the new figure. That shift is what moves the LVT result in
+section 5.
 
 ## 3. Problems in the 1994 split: before and after
 
 | Problem | Before | With LYCD |
 |---|---|---|
 | Improved parcels with a degenerate assessor split (100% land or 100% building), all classes | 292 | All 206 residential and farm ones now have a market land value. The 86 in other classes (45 commercial, 35 exempt, 4 unknown, 2 industrial) are unchanged. |
-| Residential improved parcels with assessor land ≤ $0 (condo-style) | 52 | All 52 have positive land; median $24,876 |
+| Residential improved parcels with assessor land ≤ $0 (condo-style) | 52 | All 52 have positive land; median $30,228 |
 | Residential land share of improved value | assessor 29.7% | 25.0% (by construction) |
 | Farm land share of improved value | assessor 24.2% (Clean & Green) | 49.7% (market) |
-| Improved parcels where LYCD land exceeds the modeled total (land capped at the total) | — | residential 335 of 122,362; farm 67 of 5,028 |
+| Improved parcels where LYCD land exceeds the modeled total (land capped at the total) | — | residential 258 of 122,362; farm 67 of 5,028 |
 | 1 Deka Rd (industrial, $0 improvements) | — | Unchanged: out of scope |
 
 Checked: the condo-style parcels have their own small lots (median about 870 sq ft). They
@@ -308,21 +400,21 @@ Green value. Every other group has 0 changed rows (checked against a backup).
 
 | | Before | After |
 |---|---|---|
-| Residential guarded total | $42,504M | $42,565M |
+| Residential guarded total | $42,504M | $42,627M |
 | Farm guarded total | $6,820M | $6,440M |
 
 **Scorecard** (`_assessment_scorecard.py`, all valid sales):
 
 | Class | COD | PRB |
 |---|---|---|
-| Residential | 13.01 → 13.57 | −0.083 → −0.148 |
+| Residential | 13.01 → 13.35 | −0.083 → −0.127 |
 | Farm | 24.67 → 33.89 | −0.380 → −0.542 |
 
 Other classes are identical. On vacant-parcel sales only:
 
 | Class | Value ÷ sale price | COD |
 |---|---|---|
-| Residential | 0.876 → 0.913 | 54.9 → 53.5 |
+| Residential | 0.876 → 0.900 | 54.9 → 43.6 |
 | Farm | 1.119 → 0.906 | 18.8 → 38.6 |
 
 **The farm change is a trade-off, not a free win.** On the main farm model's own held-out
@@ -343,10 +435,10 @@ vacant sales (n=19), with LYCD fitted out-of-fold so neither side saw these sale
 An earlier draft of this report called the farm worsening purely an in-sample artifact.
 That compared in-sample LYCD values and was wrong.
 
-The residential PRB moved further toward regressivity: −0.083 before, −0.148 after. Both
-values are already outside IAAO's ±0.05 band. The move comes from re-pricing the 337
-vacant-parcel sales, about 1.8% of the residential sample. Re-check it on the next full
-model run.
+Figures are for the neighbourhood version. The residential PRB moved toward regressivity:
+−0.083 before LYCD, −0.127 now (−0.148 on the town table). Both values are already outside
+IAAO's ±0.05 band. The move comes from re-pricing the 337 vacant-parcel sales, about 1.8%
+of the residential sample. Re-check it on the next full model run.
 
 ## 5. LVT: pure land value tax with LYCD land (S4L, S4Ls)
 
@@ -359,61 +451,67 @@ model run.
 Both are revenue-neutral on the school + county stack ($774.7M), with Clean & Green held
 out. The aggregate land share on the S4L basis is 32.0%.
 
-Median % change in bill vs today, with the share paying less in parentheses (this run,
-same model values for every scenario; S4L re-run 2026-12-15 with the density-split vacant
-share, which moved every lens except vacant by under 1 point):
+Median % change in bill vs today, with the share paying less in parentheses. This run uses
+the same model values for every scenario; S4L and S4Ls were re-run on 2026-12-15 with the
+neighbourhood-price land. The town-table S4L is kept for comparison.
 
-| Lens | S4 assessor split | S4v vacant model | S4k K–Y | **S4L LYCD** | S4Ls (split only) |
-|---|---|---|---|---|---|
-| SVI Q5 (most vulnerable) | +16.8% (35%) | −31.3% (77%) | −33.9% (76%) | **+0.5% (49%)** | −0.9% (51%) |
-| SVI Q1 (least vulnerable) | +0.0% (49%) | −1.1% (53%) | −34.5% (76%) | **−6.1% (56%)** | −7.6% (57%) |
-| Reading SD | +14.7% (38%) | −37.4% (80%) | −32.1% (77%) | **+1.8% (48%)** | +0.2% (50%) |
-| Rest of county | +3.8% (42%) | −5.4% (58%) | −34.6% (76%) | **−7.1% (57%)** | −8.5% (58%) |
-| Tenant-occupied | +18.3% (32%) | +0.0% (49%) | −7.9% (54%) | **+4.5% (39%)** | +4.1% (40%) |
-| Homesteads | +0.0% (48%) | −10.4% (67%) | −39.6% (87%) | **−11.9% (63%)** | −13.4% (65%) |
-| Residential | +6.6% (43%) | −12.3% (67%) | −38.0% (84%) | **−9.6% (60%)** | −11.0% (61%) |
-| Vacant | +241.5% (4%) | +279.3% (4%) | +561.9% (3%) | **+223.5% (7%)** | +285.8% (4%) |
-| Commercial | +76.2% (26%) | +113.3% (21%) | +234.0% (11%) | **+111.4% (21%)** | +107.5% (21%) |
-| Industrial | −35.4% (61%) | −25.0% (56%) | +16.8% (44%) | **−23.0% (57%)** | −24.6% (57%) |
-| Apartment | −49.7% (71%) | −42.4% (67%) | +1.5% (50%) | **−40.1% (67%)** | −41.2% (68%) |
+| Lens | S4 assessor split | S4v vacant model | S4k K–Y | **S4L LYCD** | S4Ls (split only) | S4L town table |
+|---|---|---|---|---|---|---|
+| SVI Q5 (most vulnerable) | +16.8% (35%) | −31.3% (77%) | −33.9% (76%) | **−38.7% (80%)** | −40.0% (80%) | +0.5% (49%) |
+| SVI Q1 (least vulnerable) | +0.0% (49%) | −1.1% (53%) | −34.5% (76%) | **−2.9% (53%)** | −4.2% (54%) | −6.1% (56%) |
+| Reading SD | +14.7% (38%) | −37.4% (80%) | −32.1% (77%) | **−38.7% (82%)** | −40.2% (82%) | +1.8% (48%) |
+| Rest of county | +3.8% (42%) | −5.4% (58%) | −34.6% (76%) | **−10.0% (58%)** | −11.3% (58%) | −7.1% (57%) |
+| Tenant-occupied | +18.3% (32%) | +0.0% (49%) | −7.9% (54%) | **+0.0% (48%)** | +0.0% (49%) | +4.5% (39%) |
+| Homesteads | +0.0% (48%) | −10.4% (67%) | −39.6% (87%) | **−17.7% (66%)** | −18.9% (67%) | −11.9% (63%) |
+| Residential | +6.6% (43%) | −12.3% (67%) | −38.0% (84%) | **−20.2% (67%)** | −21.4% (68%) | −9.6% (60%) |
+| Vacant | +241.5% (4%) | +279.3% (4%) | +561.9% (3%) | **+231.2% (5%)** | +298.5% (4%) | +223.5% (7%) |
+| Commercial | +76.2% (26%) | +113.3% (21%) | +234.0% (11%) | **+127.0% (20%)** | +122.6% (20%) | +111.4% (21%) |
+| Industrial | −35.4% (61%) | −25.0% (56%) | +16.8% (44%) | **−21.5% (55%)** | −23.1% (56%) | −23.0% (57%) |
+| Apartment | −49.7% (71%) | −42.4% (67%) | +1.5% (50%) | **−36.2% (65%)** | −36.9% (65%) | −40.1% (67%) |
 
 **Reading the table**
-- **The equity story changes again.** On LYCD land, pure LVT is roughly **neutral** for
-  the most vulnerable quintile and for Reading SD. It is not the strongly progressive
-  shift that the vacant-model and K–Y bases showed, and not the regressive one the 1994
-  split showed.
-  - Homesteads and residential still come out ahead.
-  - Tenant-occupied parcels pay more (+4.5%).
-  - A likely cause, not tested: LYCD gives every lot in a town the same rate curve, so it
-    removes the within-town land variation that the market bases priced into Reading's
-    small lots.
-- **The vacant-lot valuation choice barely moves the residential and equity lenses, but
-  matters a lot to vacant-land owners.**
-  - The S4L-to-S4Ls gap is 1–2 points on the SVI, Reading, tenant, homestead and
-    residential lenses.
-  - On the vacant lens it is 62 points: +223.5% vs +285.8%.
-  - For non-Clean & Green vacant residential and farm parcels, the tax base is $489M
-    under LYCD vs $771M on the old model value ($473M before the density split). Total bills
-    are $23.2M vs $35.4M; today they are $5.4M.
-  - The density split moves vacant-lot bills between areas. Built-up vacant residential
-    lots (3,200) have a median S4L bill of $683, against $127 today; other vacant
-    residential lots (4,545) have $2,175, against $387. In Reading SD (992 vacant
-    residential lots, 97% built-up) the median goes from $90 today to $281. Built-up lots'
-    land, and so their LVT base, is about 30% lower than under the single share; other
-    vacant lots' is about 20% higher.
+- **The equity story changed back.** On neighbourhood-price LYCD, pure LVT cuts the median
+  bill by about 39% for the most vulnerable quintile and for Reading SD. Four in five of
+  those parcels pay less. The town table showed these groups breaking even. The cause is
+  the land shift in section 2c: Reading's small lots now carry about 11.5% of their value
+  as land instead of 22.8%.
+- **The three market-based land bases now agree on direction.** LYCD (−38.7%), the
+  vacant-sale model (−31.3%) and Kolbe–Yatchew (−33.9%) all cut the most vulnerable
+  quintile's bills by about a third. The town table was the outlier, and its
+  "neutral" result came from the border artifact, not from the market.
+- **Homeowners and residential gain more** (−17.7% and −20.2%). Tenant-occupied parcels
+  now break even (+0.0%, against +4.5%). Commercial pays more (+127%).
+- **The vacant-lot valuation choice matters to vacant-land owners, not to the equity
+  lenses.**
+  - The S4L-to-S4Ls gap is about 1 point on the SVI, Reading, tenant, homestead and
+    residential lenses, and 67 points on the vacant lens (+231.2% vs +298.5%).
+  - For non-Clean & Green vacant residential and farm parcels, the tax base is $518M
+    under LYCD vs $771M on the old model value ($489M on the town table with the density
+    split). Total bills are $23.4M vs $34.4M; today they are $5.4M.
+  - Median vacant residential bills: built-up lots (3,200) $1,019, against $127 today;
+    other lots (4,545) $2,435, against $387. In Reading SD (992 vacant residential lots)
+    the median goes from $90 today to $241.
 - **These lenses are a fresh run on the current models, not the August figures.** The S4,
   S4v and S4k columns differ from the August report, because the model values have been
   rebuilt since v6. Compare scenarios within this table only.
-- **The land basis still decides the equity story.** On the most defensible and
-  reproducible basis (LYCD), the headline is "homeowners gain, vulnerable areas break
-  even, commercial and vacant land pay more." It is no longer "vulnerable areas gain
-  most."
+- **The land basis still decides the equity story,** and the most defensible basis now
+  agrees with the other market bases: "vulnerable areas and homeowners gain; commercial
+  and vacant land pay more."
 
 ## 6. Limitations
 
-- **Residential vacant-sale evidence cannot tell the methods apart.** LYCD, the vacant-sale
-  model and the assessor are tied on 60 held-out sales. The residential level (25%) is
+- **Residential vacant-sale evidence cannot fully tell the methods apart.** On 60 held-out
+  sales LYCD and the assessor are tied. LYCD leads on all 337 out of fold, but loses on
+  the 30 unscreened post-pull sales (section 2b). The residential level (25%) is
   anchored to the Kolbe–Yatchew and vacant-sale-model estimates, not observed directly.
+- **The neighbourhood price needs coordinates and a nearest-sales step.** Every
+  residential parcel has a centroid today. The workbook does the step by formula, about
+  337 × 19,000 distance calculations per recalculation. LibreOffice handled it in the
+  build check; Excel hasn't been tried.
+- **Border jumps remain at 12 borders,** the largest Hamburg–Windsor at 2.3×. That is
+  fewer than the assessor's 17, but an appellant on those lines could still point to one.
+- **Farm stays on the town table,** so farm land still steps at town and school-district
+  borders.
 - **No outlier trimming** of vacant sales, so the Excel LINEST equals the Python fit.
 - **s_imp is a stated number in the workbook.** Solving it needs every parcel's modeled
   value, which the workbook doesn't carry. Clipping at the parcel's total moves it by less
@@ -423,21 +521,24 @@ share, which moved every lens except vacant by under 1 point):
   or county rates.
 - **Site improvements are taxed as land on developed lots** (the two-share design). A
   pure-LVT purist would separate them.
-- The scorecard's residential PRB moved from −0.083 to −0.148. Re-check it after the next
+- The scorecard's residential PRB moved from −0.083 to −0.127. Re-check it after the next
   full model run.
 - Municipal mills are still missing (school + county only), as in the August report.
 
 ## Reproduce (repo root, `PYTHONIOENCODING=utf-8`)
 
 ```
-python -m pytest notebooks/pipeline/data/us-pa-berks2/test_lycd_core.py -q   # 27 tests
+python -m pytest notebooks/pipeline/data/us-pa-berks2/test_lycd_core.py -q   # 31 tests
 python notebooks/pipeline/data/us-pa-berks2/_lycd_land.py          # table, values, ladder
 python notebooks/pipeline/data/us-pa-berks2/_lycd_workbook.py      # workbook + recalc check
 python notebooks/pipeline/data/us-pa-berks2/_guard_predictions.py  # guard v11
 python notebooks/pipeline/data/us-pa-berks2/_assessment_scorecard.py
 python notebooks/pipeline/data/us-pa-berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-summary.csv (§5 table)
 python notebooks/pipeline/data/us-pa-berks2/_fresh_sales_test.py   # 2b; needs in/refresh-2026-12/ pull
+python notebooks/pipeline/data/us-pa-berks2/_lycd_smooth_variants.py   # 2c variant table
+cd notebooks/pipeline/data/us-pa-berks2 && python _lycd_smoothness.py  # 2c border check (run from its folder)
 ```
 
 Backups of the pre-LYCD state are saved as `*.pre-lycd.*` next to each output, and as
-`_lvt_shift.pre-lycd.py`.
+`_lvt_shift.pre-lycd.py`. The town-table outputs (before section 2c) are in
+`out/land/pre-local/`.
