@@ -1,0 +1,29 @@
+# Berks County (us-pa-berks2) land and LVT scripts
+
+Code behind `reports/berks2-lycd-land-2026-12.md`, `reports/berks2-lycd-rate-table.xlsx`
+and `reports/berks2-lycd-method-note.pdf`. Moved here from the gitignored data folder on
+2026-12-15 so it has history; the data and outputs stay in
+`notebooks/pipeline/data/us-pa-berks2/` (not in git).
+
+Every script switches to the repo root when it starts, so it runs from any folder. Run
+with `PYTHONIOENCODING=utf-8` on Windows.
+
+| Script | What it does |
+|---|---|
+| `lycd_core.py` | LYCD functions: rate cells, size curve, nearest-sales price, anchored share, comp adjustments |
+| `test_lycd_core.py` | 35 unit tests: `python -m pytest scripts/berks2/test_lycd_core.py -q` |
+| `_lycd_land.py` | Fits LYCD, writes land values, params, rate table and validation |
+| `_lycd_comp_support.py` | Five adjusted vacant comps per parcel against LYCD (run before the workbook) |
+| `_lycd_workbook.py` | Builds the assessor workbook and checks it by LibreOffice recalculation |
+| `_method_note_pdf.py` | `python _method_note_pdf.py NOTE.md OUT.html OUT.pdf` (needs wkhtmltopdf) |
+| `_guard_predictions.py` | Vacant-land guard: caps vacant parcels at LYCD land |
+| `_assessment_scorecard.py` | County ratio-study scorecard |
+| `_lvt_shift.py` | LVT scenarios; needs the LVTShift clone beside this repo or `LVTSHIFT_PATH` |
+| `_ky_land.py` | Kolbe–Yatchew land estimates (the 25% anchor) |
+| `_land_silver_checks.py`, `_buildable_check.py`, `_dense_vacant_profile.py`, `_dense_vacant_fit.py` | Report section 2a checks (run the profile before the fit) |
+| `_fresh_sales_test.py` | Section 2b check on sales after the data pull |
+| `_lycd_smoothness.py`, `_lycd_smooth_variants.py` | Section 2c border checks |
+
+Order for a full rebuild: `_ky_land` → `_lycd_land` → `_lycd_comp_support` →
+`_guard_predictions` → `_assessment_scorecard` → `_lvt_shift` → `_lycd_workbook`; the
+check scripts after `_guard_predictions`.

@@ -557,19 +557,22 @@ neighbourhood-price land. The town-table S4L is kept for comparison.
   full model run.
 - Municipal mills are still missing (school + county only), as in the August report.
 
-## Reproduce (repo root, `PYTHONIOENCODING=utf-8`)
+## Reproduce (`PYTHONIOENCODING=utf-8`)
+
+The scripts live in `scripts/berks2/` (moved there 2026-12-15) and run from any folder;
+their data stays in the gitignored `notebooks/pipeline/data/us-pa-berks2/`.
 
 ```
-python -m pytest notebooks/pipeline/data/us-pa-berks2/test_lycd_core.py -q   # 35 tests
-python notebooks/pipeline/data/us-pa-berks2/_lycd_land.py          # table, values, ladder
-python notebooks/pipeline/data/us-pa-berks2/_lycd_comp_support.py  # comp support per parcel (before the workbook)
-python notebooks/pipeline/data/us-pa-berks2/_lycd_workbook.py      # workbook + CompGrid + recalc check
-python notebooks/pipeline/data/us-pa-berks2/_guard_predictions.py  # guard v11
-python notebooks/pipeline/data/us-pa-berks2/_assessment_scorecard.py
-python notebooks/pipeline/data/us-pa-berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-summary.csv (§5 table)
-python notebooks/pipeline/data/us-pa-berks2/_fresh_sales_test.py   # 2b; needs in/refresh-2026-12/ pull
-python notebooks/pipeline/data/us-pa-berks2/_lycd_smooth_variants.py   # 2c variant table
-cd notebooks/pipeline/data/us-pa-berks2 && python _lycd_smoothness.py  # 2c border check (run from its folder)
+python -m pytest scripts/berks2/test_lycd_core.py -q   # 35 tests
+python scripts/berks2/_lycd_land.py          # table, values, ladder
+python scripts/berks2/_lycd_comp_support.py  # comp support per parcel (before the workbook)
+python scripts/berks2/_lycd_workbook.py      # workbook + CompGrid + recalc check
+python scripts/berks2/_guard_predictions.py  # guard v11
+python scripts/berks2/_assessment_scorecard.py
+python scripts/berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-summary.csv (§5 table)
+python scripts/berks2/_fresh_sales_test.py   # 2b; needs in/refresh-2026-12/ pull
+python scripts/berks2/_lycd_smooth_variants.py   # 2c variant table
+python scripts/berks2/_lycd_smoothness.py                # 2c border check
 ```
 
 Backups of the pre-LYCD state are saved as `*.pre-lycd.*` next to each output, and as
