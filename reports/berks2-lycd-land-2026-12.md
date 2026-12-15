@@ -240,6 +240,52 @@ The cause in built-up areas isn't established. Candidates are leftover strips an
 
 The result holds whether built-up starts at 25, 40 or 60 neighbours (median error 50.5–51.2%). Splitting on Reading alone does less well (COD 52.1). Applying it would cut built-up vacant land by about 30%, from $87.5M to about $61M, and raise other vacant land by about 20%, from $271M to about $326M. That is a net increase of about $29M (+8%) across the 7,745 vacant lots. **Applied 2026-12-15** (the user approved it). See section 1 for the method, section 2 for validation, and section 5 for the LVT effect. On the county residential scorecard (all 18,959 residential sales) it moves COD from 13.57 to 13.41 and PRB from −0.148 to −0.132; land under homes and all farm values are unchanged.
 
+## 2b. Out-of-time check: sales after the data pull (added 2026-12-15)
+
+The modeled data ends with sales of 2026-06-26. The county's CAMA Master file was refreshed on
+2026-11-09, so it holds 2,885 sales recorded after that date (through October). Every value below is
+**frozen**: nothing was refit, so neither our models nor the assessor had seen these sales.
+
+**Screening without state validation codes.** STEB codes for July onward are not published yet (the
+county's monthly files end at June 2026). A stand-in screen replaces them:
+- price at least $1,000, a single-parcel deed, and a buyer that isn't a government body, lender or
+  conservation group;
+- no shared surname between buyer and seller (the July owner), and no estate seller;
+- for vacant lots: no building in the November file, and a price below the town's median home sale.
+  New houses aren't assessed for months, so a builder's finished-home sale still looks vacant;
+  65 such sales were dropped.
+
+Tried on January–June 2026, where the STEB codes are known, the basic screen kept about 20%
+non-market sales among improved homes and about 40% among vacant lots (mostly code 22 "other",
+estates and related companies). That inflated every method's vacant-lot error by 10–30 points.
+The screen uses no assessed or modeled value, so it shouldn't favour any one method.
+
+| Sales after 2026-06-26 | n | Median error | Value ÷ price | COD | Correlation |
+|---|---|---|---|---|---|
+| Improved residential: model | 1,714 | **11.4%** | 1.01 | 11.4 | 0.484 |
+| Improved residential: assessor | 1,714 | 17.1% | 0.95 | 17.1 | 0.491 |
+| Vacant residential: LYCD | 30 | 61.2% | 1.21 | 65.8 | 0.596 |
+| Vacant residential: vacant-sale model | 28 | 57.1% | 0.72 | 54.4 | 0.486 |
+| Vacant residential: assessor | 30 | 66.2% | 0.76 | 61.9 | 0.274 |
+| — built-up lots: LYCD | 13 | 110.5% | 2.11 | 86.5 | 0.543 |
+| — other lots: LYCD | 17 | 44.4% | 1.19 | 49.2 | 0.370 |
+| Vacant farm (all methods) | 4 | — | — | — | — |
+
+**What it shows**
+- **The improved-home model hasn't gone stale.** On sales it never saw, the error is 11.4%, against
+  11.1% on the January–June sales it was trained on, and the value-to-price ratio is 1.01. Four
+  months of market movement don't show up.
+- **Vacant residential: the three methods are about level**, as on the held-out set: 57–66% error
+  on 30 noisy sales. Against the same screen on January–June (LYCD 70%, vacant-sale model 64%,
+  assessor 84%), none got worse.
+- **Built-up lots are the one warning.** LYCD comes out at about twice the price on 13 sales,
+  several of them $1,500–$2,200 Reading lots. Some of those are likely non-market; others are the
+  gap lots that drove the density split. Too few, and too unscreened, to move the 0.062 share now.
+- **Farm: 4 sales**, which can't support any conclusion.
+
+**Next step.** Re-run this check once the county posts July–December STEB files, replacing the
+stand-in screen with the real codes. A full refit isn't needed on this evidence.
+
 ## 3. Problems in the 1994 split: before and after
 
 | Problem | Before | With LYCD |
@@ -390,6 +436,7 @@ python notebooks/pipeline/data/us-pa-berks2/_lycd_workbook.py      # workbook + 
 python notebooks/pipeline/data/us-pa-berks2/_guard_predictions.py  # guard v11
 python notebooks/pipeline/data/us-pa-berks2/_assessment_scorecard.py
 python notebooks/pipeline/data/us-pa-berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-summary.csv (§5 table)
+python notebooks/pipeline/data/us-pa-berks2/_fresh_sales_test.py   # 2b; needs in/refresh-2026-12/ pull
 ```
 
 Backups of the pre-LYCD state are saved as `*.pre-lycd.*` next to each output, and as
