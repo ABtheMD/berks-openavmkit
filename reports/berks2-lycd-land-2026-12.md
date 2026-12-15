@@ -133,6 +133,47 @@ quintiles are the universe's lot-size quintiles for the class.
 - **At s_imp,** values on vacant sales run about 2.25× sale price by design. COD and
   correlation are unchanged.
 
+## 2a. Independent checks of the two residential shares (added 2026-12-15)
+
+These are the checks the OpenAVMKit group treats as the "silver standard": land prices taken from lots that actually got built on, and from new construction. Script: `_land_silver_checks.py`; output: `out/land/land-silver-checks.json`. Medians with bootstrap 95% ranges.
+
+**Lots sold, then built on.** These are residential sales whose current house was built in a year after the sale. At the time of sale the parcel was a vacant lot, or a house about to be cleared. Two sales priced above the town median house were dropped as probable sales of homes under construction, leaving 21.
+
+| | n | Price ÷ town median house | LYCD land at the vacant share (0.089) ÷ price | LYCD land at the improved share (0.218) ÷ price |
+|---|---|---|---|---|
+| Lots that got built on | 21 | 0.44 (0.37–0.66) | 0.46 (0.31–0.48) | **1.14 (0.76–1.18)** |
+| Lots still vacant today | 337 | 0.17 (0.15–0.19) | **0.91 (0.79–1.05)** | 2.25 |
+
+Lots that went on to be built on sold for about 2.6× what still-vacant lots fetch, relative to their town. That difference holds after the size curve is applied. The improved share prices them about right, and the vacant share prices them at less than half.
+
+This is direct evidence for the two-share explanation. The vacant-sale pool is dominated by lots that don't get developed: unbuildable, odd, surplus or held land. A buildable lot is worth roughly the land under a home.
+
+This also answers the "same rate for vacant and improved land" position (Lars, OpenAVMKit Discord, 5/28/26), with a qualification: it holds for buildable lots, not for the vacant-sale pool as a whole.
+
+Caveats:
+- 21 sales is a small sample.
+- Some of these may be teardowns whose price includes an old house, or parcels whose recorded year built reflects a rebuild. Either would push the prices up.
+- With only one assessment snapshot, a true teardown can't be told apart from a lot sale.
+
+**New construction.** These are 111 valid sales of homes built in the sale year or the year before (median $508k, 2,315 sq ft).
+
+| Assumed building cost per sq ft | Land ÷ price | Land ÷ LYCD land at the improved share | Share with negative land |
+|---|---|---|---|
+| $150 | 0.30 | 1.66 | 5% |
+| $162 (NAHB 2024 national, construction only) | 0.24 | 1.36 | 5% |
+| $180 | 0.16 | 0.92 | 15% |
+| $200 | 0.06 | 0.38 | 32% |
+
+Read the other way:
+- The improved share puts land at 17% of a new home's price, which implies a building cost of $176/sq ft (range $171–186).
+- The vacant share puts land at 7%, which implies $199/sq ft (range $193–211).
+
+NAHB's 2024 national survey puts the finished lot at 13.7% of the sales price, with construction-only cost of about $162/sq ft. Overhead, financing, commission and builder profit add roughly another 22% of the price.
+
+The result depends heavily on the building cost assumed, and there is no Berks residential cost table. So this test can't pick between the shares. Both are plausible, and the improved share sits slightly closer to the national lot share.
+
+**Net.** Neither check contradicts the 25% anchor, and the built-on-lot check supports it directly. It also flags a possible weakness in the vacant share: a *buildable* vacant lot valued at 0.089 is probably undervalued by about half. Telling buildable from unbuildable vacant lots needs zoning (minimum lot size, frontage) data that this run doesn't have. This is the next refinement if vacant-lot bills matter in the LVT discussion.
+
 ## 3. Problems in the 1994 split: before and after
 
 | Problem | Before | With LYCD |
