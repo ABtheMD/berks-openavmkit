@@ -89,6 +89,38 @@ yearly rebuild steps: one row per parcel for its latest valid sale, with the par
 centroid's coordinates, and room for up to 50,000 sales. A Checks sheet flags any rebuild
 that falls outside the formulas' ranges.
 
+**Land comp grid (CompGrid sheet, added 2026-12-15).** Type any residential or farm parcel
+key into B3 and the sheet shows:
+- the parcel's LYCD land, rebuilt from the sheets above;
+- the 5 nearest valid vacant sales of the same class (the parcel's own sale excluded),
+  each adjusted to the parcel: sale price × location (parcel T ÷ comp T) × size
+  ((parcel lot ÷ comp lot)^b) × developed site (s_imp ÷ s_vac = 2.2 when the parcel has a
+  house, 1 for a vacant lot), with their median, low and high;
+- for a residential parcel, the 50 home sales whose median is its T, with distances.
+
+A Parcels sheet holds the inputs for all 137,192 parcels with a usable lot and centroid,
+plus Python's values for checking. Recalculated in LibreOffice, the grid reproduces
+Python's comps and adjusted values exactly for a residential and a farm test parcel. It
+makes the workbook 13 MB, up from 1.4 MB.
+
+How well the comps support LYCD, over every parcel (`_lycd_comp_support.py`):
+
+| Parcels | Count | LYCD ÷ median adjusted comp | Within 0.67–1.5× | Inside the 5 comps' range | Typical comp distance | Comp spread (high ÷ low) |
+|---|---|---|---|---|---|---|
+| Residential, improved | 122,362 | 0.87 | 75% | 95% | 1.9 km | 7.6× |
+| Residential, vacant | 7,745 | 0.90 | 71% | 95% | 2.0 km | 7.7× |
+| Farm, improved | 5,028 | 0.89 | 72% | 91% | 4.6 km | 3.8× |
+| Farm, vacant | 2,057 | 0.89 | 75% | 92% | 4.5 km | 3.9× |
+
+LYCD sits inside its own comps' range for over 90% of parcels and typically about 10%
+below their median, as expected when the share is fitted on all vacant sales at once.
+The spread is the caution: five adjusted vacant sales typically differ by 4–8× between
+low and high, so the grid supports the LYCD value as a range, not a point. About 3–6% of
+parcels fall outside half to double their comps' median. In Reading LYCD runs about a
+quarter below its comps (0.76), within that spread; it is worth watching alongside the
+section 2b caution. The farm test parcel above is one of the misfits: LYCD $365,286
+against a $78,587 comp median.
+
 ## 2. Validation: held-out vacant sale prices
 
 **Gate set** (the vacant-sale model's own held-out test sales; LYCD fitted without them):
@@ -528,9 +560,10 @@ neighbourhood-price land. The town-table S4L is kept for comparison.
 ## Reproduce (repo root, `PYTHONIOENCODING=utf-8`)
 
 ```
-python -m pytest notebooks/pipeline/data/us-pa-berks2/test_lycd_core.py -q   # 31 tests
+python -m pytest notebooks/pipeline/data/us-pa-berks2/test_lycd_core.py -q   # 35 tests
 python notebooks/pipeline/data/us-pa-berks2/_lycd_land.py          # table, values, ladder
-python notebooks/pipeline/data/us-pa-berks2/_lycd_workbook.py      # workbook + recalc check
+python notebooks/pipeline/data/us-pa-berks2/_lycd_comp_support.py  # comp support per parcel (before the workbook)
+python notebooks/pipeline/data/us-pa-berks2/_lycd_workbook.py      # workbook + CompGrid + recalc check
 python notebooks/pipeline/data/us-pa-berks2/_guard_predictions.py  # guard v11
 python notebooks/pipeline/data/us-pa-berks2/_assessment_scorecard.py
 python notebooks/pipeline/data/us-pa-berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-summary.csv (§5 table)
