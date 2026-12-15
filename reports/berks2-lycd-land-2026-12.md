@@ -34,9 +34,13 @@ land = share × T × (lot / L) ^ b
 
 **Why two residential shares.** Vacant Berks lots sell for about 9% of their town's median
 house. Fitted on vacant sales alone, residential land would be only 10% of improved value.
-Two independent methods that use improved sales both put land under homes near 25%:
-calibrated Kolbe–Yatchew (25.2%) and the vacant-sale model applied to improved parcels
-(25%). The assessor's split gives 30%.
+Two other estimates put land under homes near 25%:
+- calibrated Kolbe–Yatchew (25.2%), which reads land value from improved sales;
+- the vacant-sale model applied to improved parcels (25%).
+
+The vacant-sale model is trained on the same kind of vacant sales that give LYCD 10%. It
+reaches 25% because it prices a house's lot from that lot's own features and location,
+not from a town-wide share. The assessor's split gives 30%.
 
 A developed lot carries utilities, septic, driveway and approvals that a raw lot does not.
 So:
@@ -226,8 +230,9 @@ same model values for every scenario):
   split showed.
   - Homesteads and residential still come out ahead.
   - Tenant-occupied parcels pay more (+5.4%).
-  - LYCD's uniform rate per town removes the within-town land variation that the market
-    bases priced into Reading's small lots.
+  - A likely cause, not tested: LYCD gives every lot in a town the same rate curve, so it
+    removes the within-town land variation that the market bases priced into Reading's
+    small lots.
 - **The vacant-lot valuation choice barely moves the residential and equity lenses, but
   matters a lot to vacant-land owners.**
   - The S4L-to-S4Ls gap is 1–2 points on the SVI, Reading, tenant, homestead and
@@ -248,7 +253,7 @@ same model values for every scenario):
 
 - **Residential vacant-sale evidence cannot tell the methods apart.** LYCD, the vacant-sale
   model and the assessor are tied on 60 held-out sales. The residential level (25%) is
-  anchored to improved-sale methods, not observed directly.
+  anchored to the Kolbe–Yatchew and vacant-sale-model estimates, not observed directly.
 - **No outlier trimming** of vacant sales, so the Excel LINEST equals the Python fit.
 - **s_imp is a stated number in the workbook.** Solving it needs every parcel's modeled
   value, which the workbook doesn't carry. Clipping at the parcel's total moves it by less
@@ -270,7 +275,7 @@ python notebooks/pipeline/data/us-pa-berks2/_lycd_land.py          # table, valu
 python notebooks/pipeline/data/us-pa-berks2/_lycd_workbook.py      # workbook + recalc check
 python notebooks/pipeline/data/us-pa-berks2/_guard_predictions.py  # guard v11
 python notebooks/pipeline/data/us-pa-berks2/_assessment_scorecard.py
-python notebooks/pipeline/data/us-pa-berks2/_lvt_shift.py          # S4L / S4Ls
+python notebooks/pipeline/data/us-pa-berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-summary.csv (§5 table)
 ```
 
 Backups of the pre-LYCD state are saved as `*.pre-lycd.*` next to each output, and as
