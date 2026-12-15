@@ -5929,6 +5929,8 @@ def _kolbe_yatchew(
     log: bool = False,
     robust: bool = True,
     verbose: bool = False,
+    plot: bool = False,
+    out_path: Optional[str] = None,
 ):
     sale_field = get_sale_field(settings)
 
@@ -5942,8 +5944,10 @@ def _kolbe_yatchew(
     y_test, Z_test, df_test = _kolbe_et_al_transform(
         df_test_in, sale_field, bldg_fields, units=units, log=log
     )
+    # universe: only SIZE and coordinates are consumed downstream; pass
+    # log=False so vacant parcels (bldg=0) are not dropped from coverage
     y_univ, Z_univ, df_univ = _kolbe_et_al_transform(
-        df_univ, sale_field, bldg_fields, units=units, log=log
+        df_univ, sale_field, bldg_fields, units=units, log=False
     )
 
     # 2. Run Yatchew
@@ -6001,18 +6005,21 @@ def _kolbe_yatchew(
         df["market_value"].to_numpy(), df[sale_field].to_numpy(), len(bldg_fields)
     )
     slope, _ = np.polyfit(df["market_value"], df[sale_field], 1)
+    metrics = {"params": np.asarray(res.params).ravel(), "train_mse": mse,
+               "train_r2": r2, "train_adj_r2": adj_r2, "train_slope": slope}
 
-    # plot "market_value" vs. sale_field:
-    plot_scatterplot(
-        df,
-        "market_value",
-        sale_field,
-        title="Kolbe Yatchew",
-        xlabel="Predicted Value ($)",
-        ylabel="Observed Value ($)",
-        best_fit_line=True,
-        perfect_fit_line=True,
-    )
+    if plot:
+        # plot "market_value" vs. sale_field:
+        plot_scatterplot(
+            df,
+            "market_value",
+            sale_field,
+            title="Kolbe Yatchew",
+            xlabel="Predicted Value ($)",
+            ylabel="Observed Value ($)",
+            best_fit_line=True,
+            perfect_fit_line=True,
+        )
 
     if verbose:
         print(f"Kolbe Yatchew: {units} units")
@@ -6030,11 +6037,13 @@ def _kolbe_yatchew(
     )
     df_univ["land_value"] = df_univ["land_value_per_SIZE"] * df_univ["SIZE"]
 
-    suffix = "_area"
+    if "model_group" in df_univ_in:
+        df_univ = df_univ.merge(
+            df_univ_in[["key", "model_group"]], on="key", how="left"
+        )
 
-    df_univ = df_univ.merge(df_univ_in[["key", "model_group"]], on="key", how="left")
-
-    df_univ.to_parquet(f"out/kolbe_yatchew{suffix}.parquet")
+    if out_path is not None:
+        df_univ.to_parquet(out_path)
 
     # Merge this onto the test set
     df_test = df_test.merge(
@@ -6055,18 +6064,21 @@ def _kolbe_yatchew(
     except LinAlgError as e:
         print(f"LinAlgError in np.polyfit: {e}")
         slope = np.nan
+    metrics.update({"test_mse": mse, "test_r2": r2, "test_adj_r2": adj_r2,
+                    "test_slope": slope})
 
-    # plot "market_value" vs. sale_field:
-    plot_scatterplot(
-        df_test,
-        "market_value",
-        sale_field,
-        title="Kolbe Yatchew (Test Set)",
-        xlabel="Predicted Value ($)",
-        ylabel="Observed Value ($)",
-        best_fit_line=True,
-        perfect_fit_line=True,
-    )
+    if plot:
+        # plot "market_value" vs. sale_field:
+        plot_scatterplot(
+            df_test,
+            "market_value",
+            sale_field,
+            title="Kolbe Yatchew (Test Set)",
+            xlabel="Predicted Value ($)",
+            ylabel="Observed Value ($)",
+            best_fit_line=True,
+            perfect_fit_line=True,
+        )
 
     if verbose:
         print(f"Kolbe Yatchew (Test Set): {units} units")
@@ -6075,7 +6087,93 @@ def _kolbe_yatchew(
         print(f"  Adj R2 = {adj_r2:.4f}")
         print(f"  Slope  = {slope:.4f}")
 
-    return res, df
+    return res, df, df_univ, metrics
+
+
+def run_kolbe_yatchew_land_analysis(
+    df_sales_train: pd.DataFrame,
+    df_sales_test: pd.DataFrame,
+    df_universe: pd.DataFrame,
+    settings: dict,
+    bldg_fields: Optional[list[str]] = None,
+    units: str = "ft",
+    log: bool = True,
+    robust: bool = True,
+    plot: bool = False,
+    out_path: Optional[str] = None,
+    verbose: bool = False,
+) -> Tuple[pd.DataFrame, dict]:
+    """
+    Estimate parcel land values with the Kolbe et al. / Yatchew semiparametric
+    land price estimator.
+
+    Sales prices per unit of land are modeled as a parametric building
+    component (β' · building-per-land-unit) plus a nonparametric location
+    surface. Spatially adjacent sales are differenced (Yatchew) to remove the
+    location surface and recover β from ALL improved sales -- no vacant sales
+    are required. The land component is the per-sale residual, smoothed onto
+    the universe via a Gaussian spatial lag.
+
+    Parameters
+    ----------
+    df_sales_train : pandas.DataFrame
+        Training sales. Requires `latitude`, `longitude`, the sale price field
+        implied by `settings` (see `get_sale_field`), `land_area_sqft` (or
+        `land_area_m2` for `units="m"`), and each field in `bldg_fields`.
+    df_sales_test : pandas.DataFrame
+        Held-out sales, same schema; used for out-of-sample metrics.
+    df_universe : pandas.DataFrame
+        Parcel universe to receive land values. Requires `key`, coordinates,
+        and the land-area field.
+    settings : dict
+        Settings dictionary (used to resolve the sale price field).
+    bldg_fields : list of str, optional
+        Building quantity fields for the parametric component. Defaults to
+        `["bldg_area_finished_sqft"]`.
+    units : str, optional
+        `"ft"` or `"m"` land-area units.
+    log : bool, optional
+        Model in logs (multiplicative) rather than levels. Log mode drops
+        unimproved training sales (zero building area).
+    robust : bool, optional
+        Use HC1 robust standard errors for the differenced OLS.
+    plot : bool, optional
+        Render train/test scatterplots.
+    out_path : str, optional
+        If given, the universe land value table is also written to this
+        parquet path.
+    verbose : bool, optional
+        Print fit metrics.
+
+    Returns
+    -------
+    tuple
+        `(df_land, metrics)` where `df_land` has one row per universe `key`
+        with `land_value_per_SIZE` and `land_value`, and `metrics` contains
+        `params` (β estimates, one per bldg_field) plus train/test MSE, R2,
+        and slope.
+    """
+    if bldg_fields is None:
+        bldg_fields = ["bldg_area_finished_sqft"]
+
+    _, _, df_univ, metrics = _kolbe_yatchew(
+        df_sales_train,
+        df_sales_test,
+        df_universe,
+        bldg_fields,
+        settings,
+        units=units,
+        log=log,
+        robust=robust,
+        verbose=verbose,
+        plot=plot,
+        out_path=out_path,
+    )
+
+    keep = ["key", "land_value_per_SIZE", "land_value"]
+    if "model_group" in df_univ:
+        keep.append("model_group")
+    return df_univ[keep].copy(), metrics
 
 
 def _calc_spatial_lag(
