@@ -1,0 +1,183 @@
+<title>Berks2 Stack Review</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Serif:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --ground:#F3F5F7; --surface:#FFFFFF; --ink:#16202B; --ink-2:#3B4B5A; --muted:#66788A;
+  --rule:#D6DDE4; --rule-soft:#E7ECF0; --accent:#0B6E4F; --accent-soft:#E3F1EB;
+  --amber:#B54708; --amber-soft:#FBEBDD; --pill-ink:#16202B;
+  --shadow:0 1px 2px rgba(22,32,43,.06);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --ground:#0F1418; --surface:#161C22; --ink:#E6EBEF; --ink-2:#C2CCD5; --muted:#93A3B1;
+    --rule:#2A343D; --rule-soft:#222B33; --accent:#3DBE8B; --accent-soft:#12302A;
+    --amber:#E9A23B; --amber-soft:#3A2A14; --pill-ink:#E6EBEF; --shadow:none;
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#0F1418; --surface:#161C22; --ink:#E6EBEF; --ink-2:#C2CCD5; --muted:#93A3B1;
+  --rule:#2A343D; --rule-soft:#222B33; --accent:#3DBE8B; --accent-soft:#12302A;
+  --amber:#E9A23B; --amber-soft:#3A2A14; --pill-ink:#E6EBEF; --shadow:none;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font-family:"IBM Plex Sans",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased}
+.wrap{max-width:76rem;margin:0 auto;padding:2.5rem 1.25rem 5rem}
+header.masthead{border-bottom:2px solid var(--ink);padding-bottom:1.25rem;margin-bottom:2rem}
+.eyebrow{font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin:0 0 .5rem}
+h1{font-family:"IBM Plex Serif",Georgia,serif;font-weight:600;font-size:clamp(1.9rem,3.6vw,2.6rem);line-height:1.15;margin:0 0 .75rem;text-wrap:balance}
+.lede{max-width:66ch;color:var(--ink-2);margin:0 0 1rem;font-size:1.05rem}
+.meta{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.8rem;color:var(--muted)}
+.meta b{color:var(--ink);font-weight:500}
+nav.toc{display:flex;gap:1.5rem;flex-wrap:wrap;margin:0 0 2.5rem;font-size:.9rem}
+nav.toc a{color:var(--ink-2);text-decoration:none;border-bottom:1px solid var(--rule)}
+nav.toc a:hover,nav.toc a:focus-visible{color:var(--accent);border-color:var(--accent);outline:none}
+section{margin:0 0 3.5rem}
+h2{font-family:"IBM Plex Serif",Georgia,serif;font-weight:600;font-size:1.6rem;line-height:1.2;margin:0 0 .35rem;display:flex;align-items:baseline;gap:.75rem;text-wrap:balance}
+h2 .num{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.85rem;font-weight:500;color:var(--accent);letter-spacing:.06em}
+h3{font-family:"IBM Plex Sans",sans-serif;font-weight:600;font-size:1.05rem;margin:2rem 0 .6rem;color:var(--ink)}
+p{max-width:72ch;margin:0 0 1rem}
+.sub{color:var(--muted);max-width:72ch;margin:0 0 1.5rem;font-size:.95rem}
+.tablewrap{overflow-x:auto;background:var(--surface);border:1px solid var(--rule);border-radius:6px;box-shadow:var(--shadow);margin:0 0 1.25rem}
+table{border-collapse:collapse;width:100%;font-size:.9rem;min-width:44rem}
+th,td{padding:.55rem .75rem;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule-soft)}
+th{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500;background:var(--surface);border-bottom:1px solid var(--rule)}
+tr:last-child td{border-bottom:none}
+td.n,th.n{font-family:"IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
+td strong{font-weight:600}
+.pill{display:inline-block;font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.68rem;letter-spacing:.05em;text-transform:uppercase;padding:.15rem .5rem;border-radius:999px;border:1px solid var(--rule);color:var(--pill-ink);white-space:nowrap}
+.pill.core{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
+.pill.lift{background:var(--amber-soft);border-color:transparent;color:var(--amber)}
+.pill.idle{color:var(--muted)}
+.callout{background:var(--surface);border-left:3px solid var(--accent);padding:.9rem 1.1rem;margin:0 0 1.5rem;max-width:72ch;border-radius:0 6px 6px 0;box-shadow:var(--shadow)}
+.callout p{margin:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:1rem;margin:0 0 1.5rem}
+.stat{background:var(--surface);border:1px solid var(--rule);border-radius:6px;padding:.9rem 1rem;box-shadow:var(--shadow)}
+.stat .k{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 .35rem}
+.stat .v{font-family:"IBM Plex Serif",Georgia,serif;font-size:1.6rem;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.stat .d{font-size:.85rem;color:var(--ink-2);margin:.35rem 0 0}
+ol.timeline{list-style:none;padding:0;margin:0 0 1.5rem;border-left:1px solid var(--rule);max-width:76ch}
+ol.timeline li{position:relative;padding:0 0 1.15rem 1.5rem}
+ol.timeline li::before{content:"";position:absolute;left:-5px;top:.5rem;width:9px;height:9px;border-radius:50%;background:var(--accent);border:2px solid var(--ground)}
+ol.timeline .when{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.75rem;color:var(--muted);letter-spacing:.04em;display:block;margin-bottom:.15rem}
+ol.timeline .what{font-weight:600}
+ol.timeline p{margin:.2rem 0 0;color:var(--ink-2);font-size:.93rem}
+ol.efforts{padding-left:1.25rem;margin:0 0 1.5rem;max-width:76ch}
+ol.efforts li{margin:0 0 1.1rem;padding-left:.35rem}
+ol.efforts .t{font-weight:600}
+ol.efforts .tags{margin-left:.5rem;white-space:nowrap}
+ol.efforts p{margin:.25rem 0 0;color:var(--ink-2);font-size:.93rem}
+footer{border-top:1px solid var(--rule);padding-top:1rem;font-size:.85rem;color:var(--muted);max-width:76ch}
+code{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.85em;background:var(--rule-soft);padding:.05rem .3rem;border-radius:3px}
+a{color:var(--accent)}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+
+<div class="wrap">
+<header class="masthead">
+  <p class="eyebrow">Berks County, PA · openavmkit · us-pa-berks2</p>
+  <h1>Berks2 Stack Review</h1>
+  <p class="lede">What feeds the automated valuation stack for Berks County's 156,885 parcels, what has been built on it since July 9, and where the remaining accuracy and equity headroom is. Written to be read cold by someone who wasn't in the room.</p>
+  <div class="meta"><span>Run <b>v7</b> (STEB-validated sales)</span><span>Reviewed <b>2026-08-18</b></span><span>Valuation date <b>2026-01-01</b></span><span>Free sources only</span></div>
+</header>
+
+<nav class="toc"><a href="#sources">1 · Data sources and their value</a><a href="#work">2 · Work to date</a><a href="#open">3 · Open efforts</a></nav>
+
+<section id="sources">
+  <h2><span class="num">01</span>Data sources and their value</h2>
+  <p class="sub">Grouped by the role each source plays. Where a feature's contribution has been measured, the figure is the mean absolute SHAP contribution to the residential price prediction in the v6 run — dollars per parcel the model moves because of that variable. Legend: <span class="pill core">structural</span> the stack cannot run without it · <span class="pill lift">measured lift</span> quantified in holdout or SHAP · <span class="pill">calibration</span> sets a rate, filter or benchmark · <span class="pill idle">harvested, not wired</span> on disk, awaiting a measured test.</p>
+
+  <h3>County records — the foundation</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Source</th><th>What it gives us</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td><strong>CAMA master</strong> (Berks Data Hub, weekly)</td><td>All 164k parcel rows: assessed land/building/total, class, land-use code, acreage, tax district, school district, owner mailing address, most-recent sale price and date. Every model group, the assessor benchmark, the tax-district join and the tenant flag start here.</td><td><span class="pill core">structural</span></td></tr>
+      <tr><td><strong>CAMA residential file</strong></td><td>Style, year built, living area (SFLA), beds/baths, condition, exterior, heating, basement — the residential model's characteristic set. Code→text decodes were learned from the June extract after the fresh extract dropped them.</td><td><span class="pill core">structural</span></td></tr>
+      <tr><td><strong>CAMA commercial file</strong></td><td>Per-card section areas (AREA1–8), use types, wall heights, apartment unit/bedroom mix. Recovered building area for 5,615 commercial parcels (SFLA + AREA rule, 95.3% agreement) and feeds the apartment income model's bedroom mix.</td><td><span class="pill core">structural</span></td></tr>
+      <tr><td><strong>CAMA data dictionary</strong> (PDF)</td><td>All 479 land-use codes, tax-district and school-district code tables. Turned into <code>luc-decode.json</code>; is what lets us stratify commercial into office / mixed / retail / special and pin SCHDIST 20 as the Cocalico sliver.</td><td><span class="pill">calibration</span></td></tr>
+      <tr><td><strong>Parcel polygons</strong> (156,885, 2026-07-07)</td><td>Mandatory geometry: every spatial join, distance feature and the map viewer hang off it. Also carries mailing vs site address for the tenant flag.</td><td><span class="pill core">structural</span></td></tr>
+    </tbody></table></div>
+
+  <h3>Sales validity, tax machinery and benchmarks</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Source</th><th>What it gives us</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td><strong>STEB sales-validation codes</strong> — DCED "All Sales Data" 2018–2025 + Berks monthly STEB files 2024–2026</td><td>The county's own arm's-length coding of every deed transfer (106,578 rows; sources agree 99.4%). Replaced the $1,000 price floor: <strong>20.5% of sales that passed the old rule were invalid</strong>. Commercial holdout COD 84 → 61; 1–13 COD points of apparent assessor error turned out to be invalid sales.</td><td><span class="pill lift">measured lift</span></td></tr>
+      <tr><td><strong>Berks 2026 tax-rate sheet</strong> (county + municipal + school by tax district)</td><td>Full millage for 100% of parcels (county 9.013 mills). Closes the municipal-millage gap; drives the tax-loaded cap rate in the income approach and any LVT-shift arithmetic.</td><td><span class="pill">calibration</span></td></tr>
+      <tr><td><strong>PA STEB Common Level Ratio 2025</strong> (Berks 32.1%)</td><td>Converts assessed to market; the benchmark every ratio in this project is read against. Confirmed the apartment income schedule sits at market (0.35).</td><td><span class="pill">calibration</span></td></tr>
+      <tr><td><strong>PDE school millage FY2025-26</strong></td><td>District school mills; now a fallback behind the county sheet.</td><td><span class="pill">calibration</span></td></tr>
+    </tbody></table></div>
+
+  <h3>Enrichment wired into the models</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Source</th><th>Feature</th><th class="n">Mean |SHAP|</th><th>Notes</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>CDC Social Vulnerability Index 2022 (tracts)</td><td><code>svi_overall</code></td><td class="n">$6,144</td><td>Strongest enrichment feature in every run; also the equity stratifier (Q5 = most vulnerable).</td><td><span class="pill lift">measured lift</span></td></tr>
+      <tr><td>Census ACS 2023 block groups (auto-fetch, API key)</td><td><code>median_income</code>, <code>median_g_rent</code></td><td class="n">$2,708 / $1,979</td><td>Holdout LightGBM COD 14.4 → 12.9 when added (v6).</td><td><span class="pill lift">measured lift</span></td></tr>
+      <tr><td>EPA National Walkability Index (block groups)</td><td><code>walkability_index</code></td><td class="n">$1,509</td><td>Urban-form proxy; separates Reading grid from suburban cul-de-sac.</td><td><span class="pill lift">measured lift</span></td></tr>
+      <tr><td><strong>BCPC official zoning</strong> (1,511 districts, 72 municipalities)</td><td><code>zoning_district</code>, <code>zone_category</code></td><td class="n">$944</td><td>100% parcel coverage; replaced our 38.6% PDF-digitized composite. Category map: R/AG/C/I/MU/INST/OS.</td><td><span class="pill lift">measured lift</span></td></tr>
+      <tr><td>FEMA NFHL flood zones (live REST export)</td><td><code>FLD_ZONE</code>, <code>SFHA_TF</code></td><td class="n">$215</td><td>Small county-wide, material for the Schuylkill/Tulpehocken corridors.</td><td><span class="pill lift">measured lift</span></td></tr>
+      <tr><td>Berks Future Land Use; PA DEP public-water service areas</td><td><code>future_land_use</code>, <code>water_ownership</code></td><td class="n">—</td><td>Countywide planning class; public-water availability for rural stock.</td><td><span class="pill">wired</span></td></tr>
+      <tr><td>Distance layers: DEP streams, BARTA transit stops, NCES schools, DCNR parks, county trails, PA DOH hospitals, PennDOT rail, DEP brownfields</td><td>8 × <code>dist_to_*</code></td><td class="n">—</td><td>Point/line layers had to be buffered to polygons (loader gotcha) before any of them joined.</td><td><span class="pill">wired</span></td></tr>
+      <tr><td>USGS 3DEP DEM, OSM streets, Overture buildings (auto-fetch)</td><td>elevation/slope, street frontage, footprints</td><td class="n">—</td><td>Provided by openavmkit; no files to maintain.</td><td><span class="pill">wired</span></td></tr>
+    </tbody></table></div>
+
+  <h3>Income-approach inputs (thin-sale classes)</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Source</th><th>What it gives us</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td><strong>HUD 50th-percentile rents FY2026</strong> (Berks, by bedroom)</td><td>Market-rent anchor for 244 apartment parcels (bedroom mix from CAMA) and the rowhouse GRM. Raw schedule lands at the CLR without calibration.</td><td><span class="pill lift">measured lift</span></td></tr>
+      <tr><td><strong>C&amp;W MarketBeat, PA I-81/I-78 industrial Q1 2026</strong> (user-supplied)</td><td>Warehouse vs manufacturing rents and vacancy for the Hamburg-corridor stock; sold Berks industrial earns well below it (old-mill discount).</td><td><span class="pill">calibration</span></td></tr>
+      <tr><td>IREM Income/Expense IQ 2023; CBRE Cap Rate Survey H2 2025</td><td>Expense ratios (54% office / 41% MF / 36% industrial) and base cap rates by tier.</td><td><span class="pill">calibration</span></td></tr>
+      <tr><td>Apartment List rents (user-supplied)</td><td>Trend only — no Berks row; Allentown/PA used as direction.</td><td><span class="pill idle">context</span></td></tr>
+      <tr><td><strong>Derived: tenant flag</strong> (owner mailing ≠ site address)</td><td>51,291 parcels (34% of county). Reading has no rental registry; this is the substitute, and it exposed the Reading GRM tier (61 vs 145).</td><td><span class="pill lift">measured lift</span></td></tr>
+    </tbody></table></div>
+
+  <h3>Harvested and on disk, not yet in a model</h3>
+  <p>All converted to clipped EPSG:4326 geoparquet with the required <code>name</code> column, so each is a one-line settings change: PennDOT traffic AADT (27k segments), EPA Superfund/NPL boundaries and FRS facilities, FAA airports, IMLS libraries, NCES private and post-secondary schools, DCNR state parks and PGC game lands, county recreation areas, agricultural conservation easements / security areas / statewide farm easements, NWI wetlands, HUD LIHTC properties, HMDA 2023–24 loans, LEHD LODES 2023, Census Building Permits Survey, FHFA county HPI, Zillow ZHVI/ZORI by ZIP, HUD FMR/SAFMR, USDA food-access atlas, address points. None has been tested because single-run A/B tests are not yet readable (see §3, item 1).</p>
+</section>
+
+<section id="work">
+  <h2><span class="num">02</span>Work to date</h2>
+  <p class="sub">July 9 → August 18, 2026. Seven full pipeline runs; the numbers below are the residential holdout (strict, sales the model never saw), which is the only comparison basis that survived the tuning-variance finding.</p>
+
+  <div class="grid">
+    <div class="stat"><p class="k">Residential COD, holdout</p><p class="v">12.4</p><p class="d">v7 ensemble vs assessor 19.0 (IAAO ≤ 15). PRD 1.00, PRB +0.03 vs assessor 0.97 / +0.14.</p></div>
+    <div class="stat"><p class="k">Countywide COD, holdout</p><p class="v">14.4</p><p class="d">All groups pooled, vs assessor 20.1; PRB −0.008 vs +0.080 (v5-era read).</p></div>
+    <div class="stat"><p class="k">Parcels with a final value</p><p class="v">150,985</p><p class="d">Universe after cleaning; 8,951 thin-sale parcels valued by the income/ensemble roll.</p></div>
+    <div class="stat"><p class="k">Sales in the model base</p><p class="v">21,796</p><p class="d">STEB-valid (codes 00/50), 2021–2026, after scrutiny. Was 25,427 on the $1k rule.</p></div>
+  </div>
+
+  <ol class="timeline">
+    <li><span class="when">Jul 9–10</span><span class="what">Enrichment sweep and settings wiring.</span><p>Created <code>us-pa-berks2</code>; multi-agent harvest of the Berks Data Hub, FEMA, PASDA, EPA, NCES, HUD, CDC, Census and DCNR; everything converted to geoparquet and documented in <code>SOURCES.md</code>; <code>settings.json</code> written for 6 spatial joins + 8 distance layers + census + DEM. Gotchas fixed on the way: FEMA paging, point layers silently dropped by the loader, missing text decodes.</p></li>
+    <li><span class="when">Jul 10–17</span><span class="what">Countywide zoning from nothing to official.</span><p>Automated harvest found live GIS for 3 municipalities; built a PDF-map digitization pipeline (render → legend swatches → similarity fit to the boundary → parcel burn → modal color, with visual QA) and reached 16 municipalities / 38.6% of parcels; then BCPC supplied the official layer, which was repaired, categorized (with an empirical check of the "Urban/Suburban" question), published to a map viewer, and swapped in at 100%.</p></li>
+    <li><span class="when">Jul 13</span><span class="what">First green run and showcase report.</span><p>Full 3-stage pipeline on 151k parcels; residential COD 14.8 vs assessor 21.3; equity finding that Q5 (most vulnerable) uniformity — not level — is the gap. Building areas recovered for commercial stock; feature list pruned.</p></li>
+    <li><span class="when">Jul 14</span><span class="what">Tuning variance discovered.</span><p>Byte-identical re-runs moved COD 15.6 → 13.4. Adopted the strict holdout as the comparison basis; dropped NGBoost/XGBoost/multi-MRA (stage 3 from ~5 h to ~1.5 h with no measurable loss).</p></li>
+    <li><span class="when">Jul 18</span><span class="what">Overlay dedupe bug found and fixed; income-approach research.</span><p>Geometry loads without <code>dupes:"allow"</code> had been silently gutting every overlay in runs v1–v4 (flood 0% joined) — v5 was the first run with the stack actually alive. Same day: 108-agent deep-research pass on rents, cap rates and method legitimacy for the thin-sale classes; free-tier stack chosen (RealtyRates purchase parked).</p></li>
+    <li><span class="when">Jul 22</span><span class="what">Census enrichment (v6).</span><p>API key wired into the headless runner; ACS income and gross rent joined at 100%; holdout LightGBM 14.4 → 12.9. Established that the report metric folds in time-adjustment refit noise and the holdout is the number to trust.</p></li>
+    <li><span class="when">Jul 25</span><span class="what">Income approach built, calibrated and ensembled.</span><p>IRV pass on 3,188 apartment/industrial/office/mixed parcels from the schedule (HUD/C&amp;W/IREM/CBRE, tax-loaded cap); two-tier location calibration on half the sales, evaluated on the other half; tenant flag for 51,291 parcels; Reading GRM tier quantified. Deterministic blend test on the holdout set the per-group policy; final roll for all 8,951 thin-sale parcels with a guard against the ensemble's negative predictions.</p></li>
+    <li><span class="when">Aug 5</span><span class="what">LVT-shift analysis</span> <span class="pill">separate session</span><p>Revenue-neutral land-value-tax shift simulated with the LVTShift library on the 2026 county mills; report and parcel-level bills on disk.</p></li>
+    <li><span class="when">Aug 17</span><span class="what">Deed qualification solved for free; requests sent; millage closed.</span><p>Found that STEB validation codes are public (DCED yearly + county monthly files); harvested and joined them; drafted and sent a Right-to-Know request to the Recorder of Deeds (instrument types, transfer tax paid, mortgages) and a request to STEB for older full-field files; found the county's own tax-rate sheet, closing the municipal-millage gap.</p></li>
+    <li><span class="when">Aug 18</span><span class="what">v7 run on STEB-validated sales.</span><p>Residential unchanged within noise (12.5 → 12.4, median ratio 0.991); commercial 84 → 61 with bias removed; assessor's own COD falls 1–13 points on clean sales. Income approach re-calibrated on clean sales with full millage; industrial policy moved from income-primary to geometric blend; roll rebuilt.</p></li>
+  </ol>
+
+  <div class="callout"><p><strong>Where the results stand.</strong> Residential passes every IAAO standard on held-out sales (COD ≈ 12.4, PRD 1.00, PRB ≈ +0.03) against an assessor roll at COD 19 with regressive PRB +0.14. Commercial and industrial are now within reach of the assessor only via the income blend; on clean sales the assessor's industrial COD is 21 and ours is 34–44. Apartments are valued by income at the county's own market level. The one persistent equity gap is uniformity in Reading / SVI-Q5.</p></div>
+</section>
+
+<section id="open">
+  <h2><span class="num">03</span>Open efforts that could move the numbers</h2>
+  <p class="sub">Ordered by expected return, with an honest note on what each depends on. Impact and effort are relative to this project.</p>
+  <ol class="efforts">
+    <li><span class="t">Make A/B tests readable: seed stabilization and more tuning trials.</span><span class="tags"><span class="pill lift">unlocks the rest</span><span class="pill">effort: medium</span></span><p>Run-to-run variance (n_trials = 25) currently exceeds most feature effects. Fixed seeds, more trials or best-of-N per config would let every item below be measured instead of argued. This is the gate on the whole enrichment backlog.</p></li>
+    <li><span class="t">Reading / SVI-Q5 uniformity.</span><span class="tags"><span class="pill lift">equity headline</span><span class="pill">effort: medium</span></span><p>COD in the most-vulnerable quintile runs 19–29 against 13–17 elsewhere in every run. Candidates: a Reading-specific location model or submodel, the tenant flag as a feature, HUD USPS vacancy (free, registration-gated) for the vacant/abandoned rowhouse signal, and the STEB-clean sales now in place.</p></li>
+    <li><span class="t">Commercial and industrial characteristics.</span><span class="tags"><span class="pill lift">largest accuracy headroom</span><span class="pill">effort: low–medium</span></span><p>The commercial CAMA file carries year built, structure type, use type, wall height, stories and parking that the models do not currently load. Commercial holdout COD is 61 vs the assessor's 32; this is the cheapest place to close that.</p></li>
+    <li><span class="t">Vacant land and the negative-prediction parcels.</span><span class="tags"><span class="pill">effort: medium</span></span><p>Vacant COD swings 41–74 between identical runs; ~700 thin-sale parcels needed an assessor/CLR fallback because the ensemble emitted missing or negative values. A dedicated vacant-land treatment and a positivity guard in the ensemble would fix both.</p></li>
+    <li><span class="t">Wire the harvested-but-idle layers and measure them.</span><span class="tags"><span class="pill">effort: low each</span></span><p>Traffic AADT, Superfund/EPA facilities, airports, wetlands, easements, LIHTC and the rest are one settings line apiece — worth doing only after item 1, so each gets a real verdict.</p></li>
+    <li><span class="t">Use STEB instrument numbers for deed grouping; retune sales scrutiny.</span><span class="tags"><span class="pill">effort: low</span></span><p>Instrument numbers cover 88–95% of 2021+ sales and would replace the synthetic deed ID that the multi-parcel heuristic relies on. With validity now clean, the heuristic's thresholds deserve a second look.</p></li>
+    <li><span class="t">Income approach: retail rents, industrial stratification, a proper engine.</span><span class="tags"><span class="pill">effort: varies</span></span><p>Retail (1,346 parcels) has no free rent source — RealtyRates ($179/yr) remains the parked fix. Industrial calibration rests on ~25 sales and is unstable; size-stratified factors need more sales or an external schedule (Right-to-Know requests to Northumberland/Beaver/Lycoming for Tyler's PA schedules are cheap letters). Longer term, the blend belongs inside openavmkit as a model engine rather than a post-hoc script.</p></li>
+    <li><span class="t">Requests already in flight.</span><span class="tags"><span class="pill idle">waiting</span></span><p>Recorder of Deeds index (deed types, realty transfer tax → true consideration on the ~1,500/yr "$1" deeds, mortgages, book/page ↔ instrument crosswalk); STEB back-files 2015–2023 with owners and deed dates. Either would harden the sales base further; neither blocks current work.</p></li>
+    <li><span class="t">Time-adjustment cross-check.</span><span class="tags"><span class="pill">effort: low</span></span><p>Per-run refit of the time adjustment is a known noise source in the report metric; the FHFA county HPI and Zillow ZHVI already on disk make a straightforward independent check.</p></li>
+  </ol>
+</section>
+
+<footer>Sources of record: <code>notebooks/pipeline/data/us-pa-berks2/in/SOURCES.md</code>, <code>reports/berks2-autonomous-enrichment-2026-07-13.md</code>, <code>reports/berks2-income-approach-research-2026-07-18.md</code>. Runs archived as <code>out_v3_archive … out_v6_archive</code>; v7 is live in <code>out/</code>.</footer>
+</div>
