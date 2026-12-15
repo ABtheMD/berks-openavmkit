@@ -23,6 +23,7 @@ openavmkit.pipeline : High-level wrappers for the loading and enrichment
 openavmkit.cleaning : Operates on the ``sup`` after data is loaded.
 """
 import gc
+import json
 import math
 import os
 from datetime import date
@@ -60,7 +61,7 @@ import traceback
 import importlib.util
 
 from shapely.strtree import STRtree
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split, StratifiedGroupKFold, GroupKFold
 
 from openavmkit.calculations import (
     _crawl_calc_dict_for_fields,
@@ -69,7 +70,10 @@ from openavmkit.calculations import (
 )
 from openavmkit.filters import resolve_filter, select_filter
 from openavmkit.utilities.somers import get_size_in_somers_units_ft
+from openavmkit.utilities.text import read_text, resolve_encoding
+from openavmkit import progress
 from openavmkit.utilities.cache import get_cached_df, write_cached_df
+from openavmkit.utilities.sales_scrutiny import SALE_PARCEL_COUNT, count_parcels_per_deed
 from openavmkit.utilities.data import (
     combine_dfs,
     div_series_z_safe,
@@ -96,6 +100,8 @@ from openavmkit.utilities.settings import (
     get_center,
     get_dupes,
     get_short_distance_unit,
+    get_frontage_stem,
+    get_frontage_flag,
     area_unit,
     _get_sales,
     _simulate_removed_buildings,
@@ -106,10 +112,21 @@ from openavmkit.utilities.census import (
     get_creds_from_env_census,
     init_service_census,
     match_to_census_blockgroups,
+    null_jam_values,
 )
-from openavmkit.utilities.openstreetmap import init_service_openstreetmap
+from openavmkit.utilities.openstreetmap import (
+    init_service_openstreetmap,
+    osm_download_with_retries,
+)
+from openavmkit.utilities.frontage import (
+    calc_shape_frontage,
+    summarize_shape_frontage,
+    build_waterfront_shapes,
+    NO_FRONTAGE,
+    WATERFRONT_TYPES,
+)
 from openavmkit.utilities.overture import init_service_overture
-from openavmkit.utilities.dem import init_service_dem, bbox_in_usgs_coverage
+from openavmkit.utilities.dem import init_service_dem, bbox_in_usgs_coverage, pad_bbox
 from openavmkit.inference import perform_spatial_inference
 from openavmkit.utilities.timing import TimingData
 from pyproj import CRS
@@ -356,9 +373,11 @@ def get_sale_field(settings: dict, df: pd.DataFrame = None) -> str:
         sale_field = "sale_price_time_adj"
     else:
         sale_field = "sale_price"
+    # When time adjustment is on but the caller's frame does not carry the adjusted
+    # column, fall back to the raw price rather than naming a column that isn't there.
     if df is not None:
-        if sale_field == "sale_price_time_adj" and "sale_price_time_adj" in df.columns:
-            return "sale_price_time_adj"
+        if sale_field == "sale_price_time_adj" and "sale_price_time_adj" not in df.columns:
+            return "sale_price"
     return sale_field
 
 
@@ -630,9 +649,24 @@ def process_data(
         )
 
     df_univ = _merge_dict_of_dfs(dataframes, merge_univ, settings, required_key="key")
+    from openavmkit.condos import apply_deferred_land_share, apply_inherited_fields
+    df_univ = apply_deferred_land_share(df_univ, settings, verbose=verbose)
+    df_univ = apply_inherited_fields(df_univ, settings, verbose=verbose)
     df_sales = _merge_dict_of_dfs(
         dataframes, merge_sales, settings, required_key="key_sale"
     )
+
+    # Count how many parcels each deed covered BEFORE invalid sales are filtered out below.
+    # A multi-parcel ("bulk") deed whose other rows are invalid would otherwise leave one
+    # "orphan" row carrying the whole bundle's price, with no sibling left for the
+    # duplicate-based sales-scrutiny heuristics to match against. run_heuristics flags any
+    # sale with a count > 1 (see openavmkit/utilities/sales_scrutiny.py).
+    s_scrutiny = settings.get("analysis", {}).get("sales_scrutiny", {})
+    parcel_counts = count_parcels_per_deed(
+        df_sales, s_scrutiny.get("deed_id"), s_scrutiny.get("jurisdiction")
+    )
+    if parcel_counts is not None:
+        df_sales[SALE_PARCEL_COUNT] = parcel_counts
 
     if "valid_sale" not in df_sales:
         raise ValueError("The 'valid_sale' column is required in the sales data. If you don't have anything to go on, you can just create that column and fill it with an assumption (i.e. all are valid), but ideally you should look for some kind of validation criteria for your sales.")
@@ -785,6 +819,89 @@ def enrich_sup_spatial_lag(
     return sup
 
 
+def _spatial_lag_kernel(
+    source_coords: np.ndarray,
+    source_values: np.ndarray,
+    target_coords: np.ndarray,
+    k: int,
+    d_scale: float,
+):
+    """Gaussian-kernel spatial lag of ``source_values`` evaluated at ``target_coords``.
+
+    For each target point: the weighted average of the ``k`` nearest source points, where
+    the weight is ``exp(-d^2 / 2*sigma^2)`` and ``sigma`` is the mean distance to those k
+    neighbors (so the kernel adapts to local sale density), normalized to sum to 1. Also
+    returns a fixed-bandwidth confidence in [0, 1], comparing the neighbors' inverse-square
+    "information mass" against what k neighbors at ``d_scale`` would supply.
+
+    Returns ``(lag, confidence)``, both 1-D arrays of length ``len(target_coords)``. Targets
+    with no usable geometry come back as NaN lag / 0 confidence, for the caller to fill.
+    Asking for more neighbors than there are sources is fine: ``k`` is clamped to what is
+    available.
+    """
+    target_coords = np.asarray(target_coords, dtype=float)
+    lag = np.full(len(target_coords), np.nan)
+    conf = np.zeros(len(target_coords))
+
+    # cKDTree.query rejects non-finite query points outright. A parcel with no geometry
+    # simply has no spatial lag, so hold those rows out and let the caller fill them.
+    ok = np.isfinite(target_coords).all(axis=1)
+    if not ok.any():
+        return lag, conf
+
+    k_eff = int(min(len(source_coords), k))
+    tree = cKDTree(source_coords)
+    distances, indices = tree.query(target_coords[ok], k=k_eff)
+
+    # Ensure that distances and indices are 2D arrays (if k==1, reshape them)
+    if k_eff == 1:
+        distances = np.asarray(distances)[:, None]
+        indices = np.asarray(indices)[:, None]
+
+    # For each target, sigma is the mean distance to its k neighbors.
+    sigma = distances.mean(axis=1, keepdims=True)
+    sigma[sigma == 0] = np.finfo(float).eps  # Avoid division by zero
+
+    weights = np.exp(-(distances**2) / (2 * sigma**2))
+    weights_norm = weights / weights.sum(axis=1, keepdims=True)
+
+    neighbor_values = np.asarray(source_values)[indices]
+    lag[ok] = (np.asarray(weights_norm) * np.asarray(neighbor_values)).sum(axis=1)
+
+    # Confidence: raw inverse-square information mass against a fixed bandwidth.
+    distances_safe = distances.copy()
+    distances_safe[distances_safe == 0] = np.finfo(float).eps  # protect division by 0
+    info_mass = (1.0 / distances_safe**2).sum(axis=1)  # sum of 1/d^2
+    conf[ok] = np.clip(1.0 - (k_eff / d_scale**2) / info_mass, 0.0, 1.0)
+
+    return lag, conf
+
+
+# The sale-price lags, by the names `data.process.enrich.spatial_lag.sales` takes (free of the price field's name,
+# so they read the same with or without time adjustment): the price, and per area of building, per area of land, and
+# for vacant land.
+SPATIAL_LAG_SALES = ("price", "price_impr", "price_land", "price_vacant")
+
+
+def spatial_lag_plan(s_sl: dict) -> tuple[bool, set[str]]:
+    """Whether `spatial_lag.only` is set, and which sale-price lags to compute.
+
+    Without ``only`` every sale-price lag is computed, as always, and ``sales`` is ignored. With ``only: true``,
+    exactly those named in ``sales`` (none when it's absent); an unknown name is an error, listing the four.
+    """
+    only = bool(s_sl.get("only", False))
+    sales = s_sl.get("sales")
+    if sales is not None:
+        unknown = [x for x in sales if x not in SPATIAL_LAG_SALES]
+        if unknown:
+            raise ValueError(
+                f"data.process.enrich.spatial_lag.sales: unknown {unknown}. Use any of {list(SPATIAL_LAG_SALES)}."
+            )
+    if not only:
+        return False, set(SPATIAL_LAG_SALES)
+    return True, set(sales or [])
+
+
 def _enrich_sup_spatial_lag_for_model_group(
     sup: SalesUniversePair, 
     settings: dict, 
@@ -850,6 +967,40 @@ def _enrich_sup_spatial_lag_for_model_group(
         )
 
     value_fields = [sale_field, sale_field_vacant, per_land_field, per_impr_field]
+    # `only: true`: just the sale-price lags `sales` names.
+    _, wanted = spatial_lag_plan(s_sl)
+    by_name = {
+        "price": sale_field,
+        "price_vacant": sale_field_vacant,
+        "price_land": per_land_field,
+        "price_impr": per_impr_field,
+    }
+    value_fields = [f for f in value_fields if any(by_name[n] == f for n in wanted)]
+
+    # Fold assignments, when this model group runs under cross-validation. The sales-side
+    # spatial lag is built out-of-fold from these; see the loop below.
+    fold_data = _read_fold_keys(model_group)
+    key_to_fold = None
+    univ_fold = None
+    fold_ids = []
+    if fold_data is not None and fold_data["n_folds"] > 1:
+        key_to_fold = fold_data["key_to_fold"]
+        univ_fold = df_universe["key"].astype(str).map(key_to_fold)
+        fold_ids = sorted(set(key_to_fold.values()))
+
+    # Projected universe centroids are the query targets for every value field. Compute
+    # them once, lazily -- some value fields bail out before they are needed.
+    _univ_coords = {}
+
+    def _get_universe_coords():
+        if not _univ_coords:
+            crs = get_crs(df_universe, "equal_distance")
+            proj = df_universe.to_crs(crs)
+            _univ_coords["crs"] = crs
+            _univ_coords["coords"] = np.vstack(
+                [proj.geometry.centroid.x.values, proj.geometry.centroid.y.values]
+            ).T
+        return _univ_coords["coords"], _univ_coords["crs"]
 
     for value_field in value_fields:
 
@@ -880,103 +1031,99 @@ def _enrich_sup_spatial_lag_for_model_group(
         k = s_sl.get("sale_price", 5)  # adjust this number as needed
 
         df_sub_train = df_sub.loc[df_sub["key_sale"].isin(train_keys)].copy()
-        
-        if len(df_sub_train) <= (k+1):
-            continue
-        
-        # Get the coordinates for the universe parcels
-        crs_equal_distance = get_crs(df_universe, "equal_distance")
-        df_proj = df_universe.to_crs(crs_equal_distance)
 
-        # Use the projected coordinates for the universe parcels
-        universe_coords = np.vstack(
-            [df_proj.geometry.centroid.x.values, df_proj.geometry.centroid.y.values]
-        ).T
+        if len(df_sub_train) <= (k + 1):
+            # Not enough training sales to build a surface. Write zeros rather than leaving
+            # the column off entirely: a missing column is a KeyError deep inside the model
+            # runner, which takes down every other model group with it.
+            warnings.warn(
+                f"Spatial lag for '{value_field}' in model group '{model_group}': only "
+                f"{len(df_sub_train)} training sales (need > {k + 1}); writing zeros."
+            )
+            df_universe[f"spatial_lag_{value_field}"] = 0
+            df_sales[f"spatial_lag_{value_field}"] = 0
+            continue
+
+        universe_coords, crs_equal_distance = _get_universe_coords()
 
         # Get the coordinates for the sales training parcels
         df_sub_train_proj = df_sub_train.to_crs(crs_equal_distance)
-
         sales_coords_train = np.vstack(
             [
                 df_sub_train_proj.centroid.geometry.x.values,
                 df_sub_train_proj.centroid.geometry.y.values,
             ]
         ).T
-
-        # Build a cKDTree from df_sales coordinates -- but ONLY from the training set
-        sales_tree = cKDTree(sales_coords_train)
-
-        # count any NA coordinates in the universe
-        n_na_coords = universe_coords.shape[0] - np.count_nonzero(
-            pd.isna(universe_coords).any(axis=1)
-        )
-
-        # Query the tree: for each parcel in df_universe, find the k nearest sales
-        # distances: shape (n_universe, k); indices: corresponding indices in df_sales
-        distances, indices = sales_tree.query(universe_coords, k=min(len(sales_coords_train), k))
-
-        # Ensure that distances and indices are 2D arrays (if k==1, reshape them)
-        if k == 1:
-            distances = distances[:, None]
-            indices = indices[:, None]
-
-        # For each universe parcel, compute sigma as the mean distance to its k neighbors.
-        sigma = distances.mean(axis=1, keepdims=True)
-
-        # Handle zeros in sigma
-        sigma[sigma == 0] = np.finfo(float).eps  # Avoid division by zero
-
-        # Compute Gaussian kernel weights for all neighbors
-        weights = np.exp(-(distances**2) / (2 * sigma**2))
-
-        # Normalize the weights so that they sum to 1 for each parcel
-        weights_norm = weights / weights.sum(axis=1, keepdims=True)
-
-        # Get the sales prices corresponding to the neighbor indices
-        sales_prices = df_sub_train[value_field].values
-        neighbor_prices = sales_prices[indices]  # shape (n_universe, k)
-
-        # Compute the weighted average (spatial lag) for each parcel in the universe
-        spatial_lag = (np.asarray(weights_norm) * np.asarray(neighbor_prices)).sum(
-            axis=1
-        )
-
-        # Add the spatial lag as a new column
-        df_universe[f"spatial_lag_{value_field}"] = spatial_lag
-
-        # Fill NaN values in the spatial lag with the median value of the original field
+        sales_values_train = df_sub_train[value_field].values
         median_value = df_sub_train[value_field].median()
-        df_universe[f"spatial_lag_{value_field}"] = df_universe[
-            f"spatial_lag_{value_field}"
-        ].fillna(median_value)
 
-        # Add the new field to sales:
-        df_sales = df_sales.merge(
-            df_universe[["key", f"spatial_lag_{value_field}"]], on="key", how="left"
+        # Baseline surface, built from every training sale. This is what the UNIVERSE
+        # (shipped values) sees, and what the post-valuation sales see -- neither is ever a
+        # CV holdout, so there is nothing to leak.
+        lag_univ, conf_univ = _spatial_lag_kernel(
+            sales_coords_train, sales_values_train, universe_coords, k, D_SCALE
         )
 
-        # ------------------------------------------------
-        # Calculate confidence:
+        # Surface the SALES rows see. Under cross-validation every trainable sale is a
+        # holdout in exactly one fold, and the baseline surface above would hand its parcel
+        # a neighbor at distance zero -- its own sale price, which then dominates the
+        # Gaussian kernel. So each fold's parcels get their own surface, rebuilt from the
+        # sales OUTSIDE that fold. Folds are parcel-grouped, so dropping a fold's parcels
+        # drops every sale of theirs at once. With no folds.csv (legacy single-split mode)
+        # this is a no-op and the sales rows keep the baseline surface, as before.
+        lag_sales, conf_sales = lag_univ, conf_univ
+        if univ_fold is not None:
+            lag_sales, conf_sales = lag_univ.copy(), conf_univ.copy()
+            src_fold = df_sub_train["key"].astype(str).map(key_to_fold)
+            for f in fold_ids:
+                target_mask = (univ_fold == f).values
+                if not target_mask.any():
+                    continue
+                src_mask = src_fold.ne(f).values
+                if src_mask.sum() <= (k + 1):
+                    # Too little left outside this fold to build an honest surface. Leave
+                    # these NaN so they fall through to the median fill below, rather than
+                    # silently keeping the leaky baseline value.
+                    lag_sales[target_mask] = np.nan
+                    conf_sales[target_mask] = 0.0
+                    continue
+                lag_f, conf_f = _spatial_lag_kernel(
+                    sales_coords_train[src_mask],
+                    sales_values_train[src_mask],
+                    universe_coords[target_mask],
+                    k,
+                    D_SCALE,
+                )
+                lag_sales[target_mask] = lag_f
+                conf_sales[target_mask] = conf_f
 
-        # Raw inverse-square information mass
-        distances_safe = distances.copy()
-        distances_safe[distances_safe == 0] = np.finfo(float).eps  # protect ÷ 0
+        col = f"spatial_lag_{value_field}"
+        col_conf = f"{col}_confidence"
 
-        inv_sq = 1.0 / distances_safe**2  # shape (n_parcel, 5)
-        info_mass = inv_sq.sum(axis=1)  # Σ 1/d²
-
-        # Fixed-bandwidth confidence
-        conf = 1.0 - (k / D_SCALE**2) / info_mass
-        spatial_lag_confidence = np.clip(conf, 0.0, 1.0)  # keep in [0, 1]
-
-        # store
-        df_universe[f"spatial_lag_{value_field}_confidence"] = spatial_lag_confidence
-        df_sales = df_sales.merge(
-            df_universe[["key", f"spatial_lag_{value_field}_confidence"]],
-            on="key",
-            how="left",
+        # Add the spatial lag as a new column, filling NaNs with the median of the
+        # original field
+        df_universe[col] = pd.Series(lag_univ, index=df_universe.index).fillna(
+            median_value
         )
-        # ------------------------------------------------
+        df_universe[col_conf] = conf_univ
+
+        # Add the new fields to sales, from the out-of-fold surface. Mapped by parcel key
+        # rather than merged, so that re-running on an already-enriched frame overwrites
+        # the columns instead of spawning _x/_y duplicates -- and so a duplicated universe
+        # key can't silently fan a sale out into several rows.
+        univ_keys = pd.Index(df_universe["key"].astype(str))
+        first = ~univ_keys.duplicated()
+        sales_keys = df_sales["key"].astype(str)
+        df_sales[col] = (
+            sales_keys.map(pd.Series(lag_sales[first], index=univ_keys[first]))
+            .fillna(median_value)
+            .values
+        )
+        df_sales[col_conf] = (
+            sales_keys.map(pd.Series(conf_sales[first], index=univ_keys[first]))
+            .fillna(0.0)
+            .values
+        )
 
     df_test = df_sales.loc[df_sales["key_sale"].isin(test_keys)].copy()
     
@@ -1029,7 +1176,7 @@ def get_train_test_keys(df_in: pd.DataFrame, settings: dict):
 
     for model_group in model_group_ids:
         # Read the split keys for the model group
-        test_keys, train_keys = _read_split_keys(model_group)
+        test_keys, train_keys = read_split_keys(model_group)
 
         # Filter the DataFrame based on the keys
         mask_test |= df_in["key_sale"].isin(test_keys)
@@ -1069,7 +1216,7 @@ def get_train_test_masks(df_in: pd.DataFrame, settings: dict):
 
     for model_group in model_group_ids:
         # Read the split keys for the model group
-        test_keys, train_keys = _read_split_keys(model_group)
+        test_keys, train_keys = read_split_keys(model_group)
 
         # Filter the DataFrame based on the keys
         mask_test |= df_in["key_sale"].isin(test_keys)
@@ -1152,6 +1299,17 @@ def _enrich_data(
                 use_cache=True,
             )
 
+        # handle frontage along shapes (waterfront etc.) for universe if enabled
+        if "frontage" in s_enrich:
+            df_univ = _enrich_df_frontage(
+                df_univ,
+                s_enrich.get("frontage", {}),
+                dataframes,
+                settings,
+                verbose=verbose,
+                use_cache=True,
+            )
+
         # handle USGS 3DEP DEM enrichment for universe if enabled
         if "dem" in s_enrich:
             df_univ = _enrich_df_dem(
@@ -1163,6 +1321,9 @@ def _enrich_data(
             )
 
         if "permits" in s_enrich:
+            df_univ = _enrich_permits(
+                df_univ, s_enrich, dataframes, settings, is_sales=False, verbose=verbose
+            )
             df_sales = _enrich_permits(
                 df_sales, s_enrich, dataframes, settings, is_sales=True, verbose=verbose
             )
@@ -1201,6 +1362,51 @@ def _enrich_data(
     sup.set("sales", df_sales)
 
     return sup
+
+
+def _stamp_census_regions(
+    df: pd.DataFrame | gpd.GeoDataFrame, geoid_col: str = "std_geoid"
+) -> pd.DataFrame | gpd.GeoDataFrame:
+    """Derive census region location fields from the block-group GEOID.
+
+    The Census enrichment builds a 12-digit standardized GEOID
+    (state(2) + county(3) + tract(6) + block group(1)) purely as a spatial-join key.
+    This stamps two location columns derived from it:
+
+    - ``census_block_group``: the full 12-digit block-group GEOID.
+    - ``census_tract``: the 11-digit tract GEOID (state + county + tract).
+
+    These are the only census geographies that vary within a single locality (one
+    state+county FIPS); county/state are constant and finer/orthogonal geographies are
+    not present in the fetched data. Both names are already classified as categorical
+    locations in the settings template and defined in the data dictionary, so once
+    stamped they are auto-discovered by spatial lag, area stats, ratio-study breakdowns,
+    and equity studies.
+
+    Non-clobbering: a column that is already present (e.g. supplied from another source)
+    is left untouched. ``NaN`` GEOIDs (parcels with no matching block group) propagate as
+    ``NaN``.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame or geopandas.GeoDataFrame
+        DataFrame containing the block-group GEOID column.
+    geoid_col : str, optional
+        Name of the GEOID column. Defaults to "std_geoid".
+
+    Returns
+    -------
+    pandas.DataFrame or geopandas.GeoDataFrame
+        The DataFrame with ``census_tract`` / ``census_block_group`` stamped where absent.
+    """
+    if geoid_col not in df.columns:
+        return df
+    geoid = df[geoid_col].astype("string")
+    if "census_block_group" not in df.columns:
+        df["census_block_group"] = geoid  # full 12-digit block-group GEOID
+    if "census_tract" not in df.columns:
+        df["census_tract"] = geoid.str[:11]  # state + county + tract
+    return df
 
 
 def _enrich_df_census(
@@ -1249,6 +1455,7 @@ def _enrich_df_census(
     # transient 5xx) which crashes deep inside the `census` package. Don't let
     # that take down the whole assembly run — warn and skip, leaving downstream
     # to handle missing Census fields gracefully.
+    progress.report("census", message="Downloading census figures and block groups", sub=0.0, part="census")
     try:
         census_data, census_boundaries = census_service.get_census_data_with_boundaries(
             fips_code=fips_code, year=year, census_settings=census_settings
@@ -1275,24 +1482,29 @@ def _enrich_df_census(
             col for col in census_cols_to_keep if col in census_boundaries.columns
         ]
 
+        progress.report("census", message="Finding each parcel's block group", sub=0.7, part="census")
         census_boundaries_subset = census_boundaries[
             ["geometry"] + census_cols_to_keep
         ].copy()
 
-        # Replace all -666666666.0 sentinel values with None
-        for col in census_cols_to_keep:
-            if pd.api.types.is_numeric_dtype(census_boundaries_subset[col]):
-                census_boundaries_subset.loc[
-                    abs(census_boundaries_subset[col] + 666666666.0).le(1e6), col
-                ] = None
+        # Every ACS code for a figure it doesn't give (-666666666, -999999999, ...) as missing: only the first
+        # was caught, so the others went in as a real, hugely negative income or rent.
+        census_boundaries_subset = null_jam_values(
+            census_boundaries_subset, [c for c in census_cols_to_keep if c != "std_geoid"]
+        )
 
         if verbose:
             print("Performing spatial join with Census Data...")
 
         df = match_to_census_blockgroups(
-            gdf=df, census_gdf=census_boundaries_subset, join_type="left"
+            gdf=df,
+            census_gdf=census_boundaries_subset,
+            join_type="left",
+            nearest_m=float(census_settings.get("nearest_m", 0) or 0),
         )
-        df = df.drop(columns="std_geoid")
+        if census_settings.get("stamp_regions", True):
+            df = _stamp_census_regions(df)
+        df = df.drop(columns="std_geoid", errors="ignore")
     except Exception as e:
         warnings.warn(
             f"Census enrichment failed after fetch ({type(e).__name__}: {e}); "
@@ -1399,12 +1611,19 @@ def _enrich_df_dem(
         return df_in
 
     resolution_m = int(dem_settings.get("resolution_m", 10))
+    # A margin round the parcels: reprojecting to UTM leaves empty cells along the edges, and a cell's slope needs
+    # its neighbours, so parcels on the outer edge got no slope (and, right on it, no elevation).
+    bbox = pad_bbox(bbox, max(8 * resolution_m, 100))
 
     try:
         service = init_service_dem(dem_settings)
+        progress.report("elevation", message="Downloading elevation tiles", sub=0.0, part="elevation")
         dem_path = service.get_dem_for_bbox(bbox, resolution_m=resolution_m, verbose=verbose)
+        progress.report("elevation", message="Projecting the elevation", sub=0.5, part="elevation")
         utm_dem_path = service.reproject_to_utm(dem_path, bbox, verbose=verbose)
+        progress.report("elevation", message="Working out slopes", sub=0.6, part="elevation")
         slope_path = service.compute_slope_raster(utm_dem_path, verbose=verbose)
+        progress.report("elevation", message="Elevation and slope for each parcel", sub=0.75, part="elevation")
         stats = service.compute_parcel_stats(df_wgs84, utm_dem_path, slope_path, verbose=verbose)
     except Exception as e:
         warnings.warn(
@@ -1456,6 +1675,10 @@ def _collapse_features_by_name(gdf: gpd.GeoDataFrame, name_field: str = "name") 
             geometry="geometry", crs=gdf.crs,
         )
     return dissolved
+
+
+class _SourceDistanceError(ValueError):
+    """A distance feature from the user's own file failed: raised, not just warned about."""
 
 
 def _enrich_df_distances(
@@ -1592,10 +1815,27 @@ def _enrich_df_distances(
                 continue
             features_config[key] = dist_settings[key]
 
+        # Project parcels to the equal-distance CRS ONCE and reuse across every feature
+        # and named-feature distance call below, instead of re-projecting all parcels on
+        # each call (the dominant cost when many features / store_top are configured).
+        crs_eq = get_crs(df, "equal_distance")
+        parcels_proj = df[["key", "geometry"]].to_crs(crs_eq)
+
         # Loop through each feature configuration:
+        n_features = sum(1 for c in features_config.values() if c.get("enabled", True))
+        done_features = 0
         for feature, config in features_config.items():
             # Check if feature is enabled in the osm_settings
             if config.get("enabled", True):
+                # A checkpoint between features: progress, and where the caller can skip distances.
+                label = config.get("verbose_label", feature).replace("_", " ")
+                progress.report(
+                    "distances",
+                    message=f"{label[:1].upper()}{label[1:]} ({done_features + 1} of {n_features})",
+                    sub=done_features / max(1, n_features),
+                    part="distances",
+                )
+                done_features += 1
 
                 default_config = default_configs.get(feature, {})
                 for key in default_config:
@@ -1636,7 +1876,8 @@ def _enrich_df_distances(
 
                         # Calculate distances to all features
                         df = _do_perform_distance_calculations_osm(
-                            df, result, feature_id, max_distance=max_distance, unit=unit
+                            df, result, feature_id, max_distance=max_distance, unit=unit,
+                            parcels_proj=parcels_proj,
                         )
 
                         # If store_top is enabled, calculate distances to top features
@@ -1710,10 +1951,14 @@ def _enrich_df_distances(
                                     col_id,
                                     max_distance=max_distance,
                                     unit=unit,
+                                    parcels_proj=parcels_proj,
                                 )
 
                 except Exception as e:
                     err_msg = f"Failed to get {config.get('verbose_label', feature)}: {str(e)}"
+                    if config.get("source") and not config.get("osm", False):
+                        # The user's own file: stop and say why, rather than leave the feature out.
+                        raise _SourceDistanceError(err_msg) from e
                     if config.get("error_method", None) == "warn":
                         warnings.warn(err_msg)
                     else:
@@ -1724,9 +1969,399 @@ def _enrich_df_distances(
 
         return df
 
+    except _SourceDistanceError:
+        raise
     except Exception as e:
         warnings.warn(f"Failed to enrich with OpenStreetMap data: {str(e)}")
         return df
+
+
+_FRONTAGE_PARAMS = [
+    "spacing",
+    "max_ray_length",
+    "max_overlap_frac",
+    "close_gaps",
+    "line_sides",
+    "ray_length_field",
+    "through_depth",
+    "share_common_land",
+    "line_sides_field",
+    "share_field",
+]
+
+# Options of the built-in OpenStreetMap waterfront entry, passed to build_waterfront_shapes
+_WATERFRONT_PARAMS = [
+    "canal_max_width",
+    "ocean_min_fetch",
+    "ocean_share",
+    "min_area",
+    "ocean_ray_length",
+    "canal_min_aspect",
+    "canal_min_slenderness",
+    "waterway_ray_length",
+    "share_types",
+]
+
+
+def enrich_df_frontage(
+    df_in: gpd.GeoDataFrame,
+    shapes: gpd.GeoDataFrame,
+    feature: str,
+    settings: dict,
+    config: dict | None = None,
+    verbose: bool = False,
+) -> gpd.GeoDataFrame:
+    """Tag every parcel with how much frontage it has on a set of shapes.
+
+    Rays are cast outward from the perimeter of the shapes (or to both sides of line
+    shapes), and each ray credits the first parcel it meets, so only parcels that
+    actually face the shape get frontage: see
+    :func:`openavmkit.utilities.frontage.calc_shape_frontage`.
+
+    Parameters
+    ----------
+    df_in : gpd.GeoDataFrame
+        Parcels, with a ``key`` column.
+    shapes : gpd.GeoDataFrame
+        The shapes to measure frontage along: polygons, lines, or both.
+    feature : str
+        An id for these shapes, which names the output columns ("waterfront", say).
+    settings : dict
+        Settings dictionary. Decides the unit (feet or meters) of the output.
+    config : dict or None, optional
+        Options, the same as one entry of ``data.process.enrich.frontage`` in the
+        settings: ``type_field``, ``type_map``, ``name_field``, ``review_field``,
+        ``review_share``, ``mixed_share``, ``min_frontage``, ``spacing``, ``max_ray_length``, ``max_overlap_frac``, ``close_gaps``,
+        ``line_sides``, ``through_depth``, ``share_common_land``, ``share_field``. Lengths are in meters.
+    verbose : bool, optional
+        If True, prints progress information. Default is False.
+
+    Returns
+    -------
+    gpd.GeoDataFrame
+        The parcels with these columns added, where ``<stem>`` is ``feature`` (or
+        ``osm_<feature>`` if ``config`` says the shapes are from OpenStreetMap):
+
+        - ``<stem>_frontage_<unit>``: total frontage, 0 for parcels with none
+        - ``is_<feature>`` (``osm_is_<feature>``): whether the parcel fronts on the shapes
+        - ``<stem>_<type>_<unit>``: frontage on each type of shape (with ``type_field``)
+        - ``<stem>_type``: the type the parcel has most frontage on (with ``type_field``)
+        - ``<stem>_name``: the name of the shape the parcel has most frontage on (with
+          ``name_field``)
+        - ``<stem>_review``: why the parcel deserves a second look, or "NONE"
+    """
+    config = config or {}
+    stem = get_frontage_stem(feature, config)
+    col_flag = get_frontage_flag(feature, config)
+    unit = get_short_distance_unit(settings) or "ft"
+    type_field = config.get("type_field")
+    name_field = config.get("name_field")
+    review_field = config.get("review_field")
+    min_frontage = config.get("min_frontage", 3.0)
+
+    for field in (type_field, name_field, review_field):
+        if field is not None and field not in shapes.columns:
+            raise ValueError(
+                f'Frontage entry "{feature}" names a field "{field}" that its shapes '
+                f"do not have. They have: {[c for c in shapes.columns if c != 'geometry']}"
+            )
+
+    shp = shapes
+    types = None
+    if type_field is not None:
+        shp = shapes.copy()
+        raw = shp[type_field]
+        type_map = config.get("type_map")
+        if type_map:
+            raw = raw.map(lambda v: type_map.get(v, type_map.get(str(v), v)))
+        slugs = _clean_series(raw.fillna("other"))
+        shp[type_field] = slugs.where(slugs.ne(""), "other")
+        types = sorted(set(shp[type_field].unique()) | set(config.get("types", [])))
+
+    group_fields = [f for f in (type_field, name_field, review_field) if f is not None]
+    if review_field is not None:
+        if shp is shapes:
+            shp = shapes.copy()
+        reason = shp[review_field].astype(object)
+        blank = reason.isna() | reason.astype(str).str.strip().isin(["", "False", "0"])
+        shp[review_field] = reason.astype(str).where(~blank, None)
+    params = {k: config[k] for k in _FRONTAGE_PARAMS if k in config}
+    if verbose:
+        print(f"--> Casting rays from {len(shp)} {feature} shapes...")
+    long = calc_shape_frontage(df_in, shp, group_fields=group_fields, **params)
+    wide = summarize_shape_frontage(
+        long,
+        stem,
+        unit=unit,
+        types=types,
+        type_field=type_field,
+        name_field=name_field,
+        min_frontage=min_frontage,
+        review_field=review_field,
+        review_share=config.get("review_share", 0.5),
+        mixed_share=config.get("mixed_share", 1 / 3),
+    )
+    if verbose:
+        print(f"    {len(wide)} parcels front on {feature}")
+
+    # every expected column is present even when nothing fronts, so the schema is stable
+    col_total = f"{stem}_frontage_{unit}"
+    numeric = [col_total] + [f"{stem}_{t}_{unit}" for t in (types or [])]
+    text = (
+        [f"{stem}_type"] * (type_field is not None)
+        + [f"{stem}_name"] * (name_field is not None)
+        + [f"{stem}_review"]
+    )
+    for col in numeric:
+        if col not in wide.columns:
+            wide[col] = 0.0
+    for col in text:
+        if col not in wide.columns:
+            wide[col] = NO_FRONTAGE
+
+    new_cols = [c for c in wide.columns if c != "key"] + [col_flag]
+    clash = [c for c in new_cols if c in df_in.columns]
+    if clash:
+        raise ValueError(
+            f'Frontage entry "{feature}" would overwrite existing columns {clash}. '
+            f"Give the entry a different id."
+        )
+
+    df_out = df_in.merge(wide, on="key", how="left")
+    for col in numeric:
+        df_out[col] = df_out[col].fillna(0.0)
+    for col in text:
+        df_out[col] = df_out[col].astype("object").fillna(NO_FRONTAGE).astype(str)
+    df_out[col_flag] = df_out[col_total].gt(0)
+    return df_out
+
+
+def _enrich_df_frontage(
+    df_in: pd.DataFrame | gpd.GeoDataFrame,
+    frontage_settings: dict,
+    dataframes: dict[str, pd.DataFrame],
+    settings: dict,
+    verbose: bool = False,
+    use_cache: bool = False,
+) -> pd.DataFrame | gpd.GeoDataFrame:
+    """Enrich parcels with their frontage on each of the sets of shapes configured
+    under ``data.process.enrich.frontage``.
+    """
+    if not frontage_settings.get("enabled", False):
+        if verbose:
+            print(
+                "Frontage enrichment disabled. To enable it, add "
+                "`data.process.enrich.frontage.enabled = true` to your settings file."
+            )
+        return df_in
+
+    if not isinstance(df_in, gpd.GeoDataFrame):
+        warnings.warn("DataFrame is not a GeoDataFrame, skipping frontage enrichment")
+        return df_in
+
+    entries = {
+        k: v
+        for k, v in frontage_settings.items()
+        if isinstance(v, dict) and v.get("enabled", True)
+    }
+
+    df = df_in
+    for i, (feature, config) in enumerate(entries.items()):
+        progress.report(
+            "frontage",
+            message=f"{feature.replace('_', ' ').capitalize()} ({i + 1} of {len(entries)})",
+            sub=i / max(1, len(entries)),
+        )
+        if verbose:
+            print(f"Enriching with {feature} frontage...")
+
+        stem = get_frontage_stem(feature, config)
+        signature = {"config": config, "unit": get_short_distance_unit(settings)}
+        is_osm = config.get("osm", False)
+        shapes = None
+        if not is_osm:
+            # the user's own file can change under the same settings; OpenStreetMap
+            # shapes are themselves cached by their settings, like the distances'
+            shapes, config = _get_frontage_shapes(feature, config, dataframes, df)
+            bounds = [round(float(b), 6) for b in shapes.total_bounds] if len(shapes) else []
+            signature = {**signature, "shapes": len(shapes), "bounds": bounds}
+
+        if use_cache:
+            df_cached = get_cached_df(df, f"frontage/{stem}", "key", signature)
+            if df_cached is not None:
+                if verbose:
+                    print("--> found cached data")
+                df = df_cached
+                continue
+
+        if is_osm:
+            shapes, config = _get_frontage_shapes(feature, config, dataframes, df)
+            if shapes is None:
+                continue
+
+        df_new = enrich_df_frontage(df, shapes, feature, settings, config, verbose)
+        if use_cache:
+            write_cached_df(df, df_new, f"frontage/{stem}", "key", signature)
+        df = df_new
+
+    return df
+
+
+def _get_frontage_shapes(
+    feature: str,
+    config: dict,
+    dataframes: dict[str, pd.DataFrame],
+    df: gpd.GeoDataFrame,
+) -> tuple[gpd.GeoDataFrame | None, dict]:
+    """Get the shapes for one frontage entry: the user's own file, or OpenStreetMap.
+
+    Returns the shapes and the entry's settings, completed with whatever the shapes'
+    origin implies. The shapes are None if OpenStreetMap had nothing to give.
+    """
+    source = config.get("source")
+    if config.get("osm", False):
+        if source:
+            raise ValueError(
+                f'Frontage entry "{feature}" has both "osm" and "source": pick one.'
+            )
+        return _get_frontage_shapes_osm(feature, config, df)
+    if not source:
+        raise ValueError(
+            f'Frontage entry "{feature}" must have either an "osm" or a "source" field.'
+        )
+    shapes = dataframes.get(source)
+    if shapes is None:
+        raise ValueError(
+            f'Frontage entry "{feature}": could not find a dataframe with id "{source}". '
+            f"It must be loaded under data.load.{source}."
+        )
+    if not isinstance(shapes, gpd.GeoDataFrame) or shapes.geometry.name not in shapes:
+        raise ValueError(
+            f'Frontage entry "{feature}": dataframe "{source}" has no geometry.'
+        )
+    if shapes.crs is None:
+        raise ValueError(
+            f'Frontage entry "{feature}": dataframe "{source}" has no CRS.'
+        )
+    return shapes, config
+
+
+def _get_frontage_shapes_osm(
+    feature: str, config: dict, df: gpd.GeoDataFrame
+) -> tuple[gpd.GeoDataFrame | None, dict]:
+    """Fetch the shapes of a frontage entry from OpenStreetMap.
+
+    The id "waterfront" is built in: coastline, inland water and bays, assembled into
+    shapes typed ocean / bay / canal / river / lake. Any other id needs ``osm_tags``.
+    """
+    osm_service = init_service_openstreetmap()
+    west, south, east, north = df.geometry.to_crs("EPSG:4326").total_bounds
+
+    def fetch(thing: str, tags: dict, pad_m: float) -> gpd.GeoDataFrame:
+        lat_pad = pad_m / 111_000
+        lon_pad = pad_m / (111_000 * max(0.1, math.cos(math.radians((south + north) / 2))))
+        bbox = (
+            round(float(west - lon_pad), 5),
+            round(float(south - lat_pad), 5),
+            round(float(east + lon_pad), 5),
+            round(float(north + lat_pad), 5),
+        )
+        # the whole request is the cache signature, so a different extent is a new fetch
+        request = {"osm": True, "osm_tags": tags, "min_area": 0, "bbox": list(bbox)}
+        return osm_service.get_features(thing, bbox, request, True)
+
+    if feature != "waterfront":
+        tags = config.get("osm_tags")
+        if not tags:
+            raise ValueError(
+                f'Frontage entry "{feature}" is from OpenStreetMap but is not a built-in '
+                f'feature ("waterfront"), so it needs "osm_tags" saying what to fetch.'
+            )
+        shapes = fetch(f"frontage_{feature}", tags, 100.0)
+        if len(shapes) == 0:
+            warnings.warn(f"OpenStreetMap returned no {feature} shapes; skipping its frontage.")
+            return None, config
+        config = {**config}
+        if "name" in shapes.columns:
+            config.setdefault("name_field", "name")
+        return shapes, config
+
+    params = {k: config[k] for k in _WATERFRONT_PARAMS if k in config}
+    # openness is judged by how far a ray travels before meeting land, so the coastline
+    # has to reach that far beyond the parcels
+    reach = params.get("ocean_min_fetch", 20_000.0)
+    coastline = fetch("frontage_coastline", {"natural": ["coastline"]}, reach)
+    water = fetch("frontage_water", {"natural": ["water"]}, 100.0)
+    bays = fetch("frontage_bays", {"natural": ["bay", "strait"]}, reach)
+    waterways = fetch(
+        "frontage_waterways",
+        {"waterway": ["canal", "ditch", "drain", "river", "stream", "tidal_channel"]},
+        100.0,
+    )
+    shapes = build_waterfront_shapes(coastline, water, bays, waterways, **params)
+    if len(shapes) == 0:
+        warnings.warn("OpenStreetMap returned no water for this area; skipping waterfront frontage.")
+        return None, config
+    config = {
+        **config,
+        "type_field": "type",
+        "name_field": "name",
+        "review_field": "review",
+        "types": WATERFRONT_TYPES,
+        "line_sides_field": "sides",
+        "ray_length_field": "ray_length",
+        "share_field": "share",
+    }
+    return shapes, config
+
+
+_STREETS_CACHE_PATH = "in/osm/streets.parquet"
+_STREETS_SIG_PATH = "in/osm/streets.signature.json"
+
+
+def _read_streets_signature() -> dict | None:
+    """Read the sidecar signature for the cached streets file, if there is one."""
+    if not os.path.exists(_STREETS_SIG_PATH):
+        return None
+    try:
+        return json.loads(read_text(_STREETS_SIG_PATH))
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def _write_streets_signature(signature: dict) -> None:
+    """Record what parcel set the cached streets file was built from."""
+    try:
+        with open(_STREETS_SIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(signature, f)
+    except OSError as e:
+        warnings.warn(f"Could not write {_STREETS_SIG_PATH}: {e}")
+
+
+# Street stubs that hold text rather than numbers. The pivot in _enrich_df_streets
+# emits slots 1..4 per parcel, so any parcel fronting fewer than four roads gets
+# missing values in the higher slots.
+_STREET_TEXT_STUBS = ["road_name", "road_type", "road_face"]
+
+
+def _fill_street_text_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Give the textual street columns an explicit UNKNOWN for absent road slots.
+
+    _finish_df_streets already fills the numeric stubs (frontage / depth /
+    dist_to_road) with 0.0, but left the textual ones missing. These fields are not
+    in the settings' categorical list, so the residual fill in cleaning never reaches
+    them either, and a later blanket string cast renders them as the literal text
+    "None" -- a junk category that then flows into models and reports.
+    """
+    for stub in _STREET_TEXT_STUBS:
+        for i in range(1, 5):
+            for col in (f"{stub}_{i}", f"osm_{stub}_{i}"):
+                if col in df.columns:
+                    filled = df[col].astype("object")
+                    # catch both real nulls and any that were already stringified
+                    filled = filled.mask(filled.isin(["None", "nan", "NaN", "<NA>"]))
+                    df[col] = filled.fillna("UNKNOWN").astype("str")
+    return df
 
 
 def _enrich_df_streets(
@@ -1750,16 +2385,37 @@ def _enrich_df_streets(
         },
     }
 
-    if os.path.exists("in/osm/streets.parquet"):
-        df_streets = pd.read_parquet("in/osm/streets.parquet")
-        if "key" in df_streets:
-            df_out = df_in.copy()
-            df_out = df_out.merge(df_streets, on="key", how="left")
+    # The signature above is only worth computing if we actually check it: a cached
+    # streets file built from a different parcel set (different row count or extent)
+    # must not be merged in as if it matched.
+    if os.path.exists(_STREETS_CACHE_PATH):
+        cached_sig = _read_streets_signature()
+        if cached_sig is not None and cached_sig != signature:
             if verbose:
                 print(
-                    f"--> found streets in in/osm/streets.parquet, loading from disk!"
+                    f"--> {_STREETS_CACHE_PATH} does not match the current parcel set "
+                    f"(signature mismatch); rebuilding streets."
                 )
-            return df_out
+        else:
+            df_streets = pd.read_parquet(_STREETS_CACHE_PATH)
+            if "key" in df_streets:
+                if cached_sig is None:
+                    warnings.warn(
+                        f"{_STREETS_CACHE_PATH} has no accompanying "
+                        f"{_STREETS_SIG_PATH}, so it cannot be validated against the "
+                        f"current parcel set. Using it as-is. Delete it to force a "
+                        f"rebuild with a signature."
+                    )
+                df_out = df_in.copy()
+                df_out = df_out.merge(df_streets, on="key", how="left")
+                # Also normalise here, so caches written before this fix (and parcels
+                # the cache has no row for) do not carry missing values forward.
+                df_out = _fill_street_text_columns(df_out)
+                if verbose:
+                    print(
+                        f"--> found streets in {_STREETS_CACHE_PATH}, loading from disk!"
+                    )
+                return df_out
     # ---- setup parcels ----
 
     t = TimingData()
@@ -1840,8 +2496,11 @@ def _enrich_df_streets(
 
     ox.settings.use_cache = True
     t.start("load street")
-    G = ox.graph_from_bbox(
-        bbox=(west, south, east, north), network_type="all", custom_filter=custom_filter
+    G = osm_download_with_retries(
+        lambda: ox.graph_from_bbox(
+            bbox=(west, south, east, north), network_type="all", custom_filter=custom_filter
+        ),
+        "streets",
     )
     t.stop("load street")
     log_mem("load street")
@@ -2288,7 +2947,9 @@ def _enrich_df_streets(
 
     os.makedirs("in/osm", exist_ok=True)
 
-    df_net_streets.to_parquet("in/osm/streets.parquet")
+    df_net_streets.to_parquet(_STREETS_CACHE_PATH)
+    # Record the parcel set this was built from so the read path can validate it
+    _write_streets_signature(signature)
 
     return df_out
 
@@ -2351,6 +3012,10 @@ def _finish_df_streets(df: gpd.GeoDataFrame, settings: dict) -> gpd.GeoDataFrame
             renames[f"{stub}_{i}"] = f"osm_{stub}_{i}"
 
     df = df.rename(columns=renames)
+
+    # The numeric stubs above were filled with 0.0; give the textual ones the same
+    # treatment so absent road slots carry UNKNOWN rather than a missing value.
+    df = _fill_street_text_columns(df)
 
     return df
 
@@ -2436,7 +3101,16 @@ def _do_enrich_year_built(
     else:
         df.loc[df["sale_year"].notna(), new_col] = df["sale_year"] - df[col]
 
-        df.loc[df["sale_year"].isna() | df["sale_year"].le(0), new_col] = 0
+        # Guard the year-built side too, exactly as the non-sales branch does: a
+        # year_built of 0 (a common assessor placeholder) against a valid sale year
+        # otherwise yields a ~2000-year-old building.
+        df.loc[
+            df["sale_year"].isna()
+            | df["sale_year"].le(0)
+            | df[col].isna()
+            | df[col].le(0),
+            new_col,
+        ] = 0
     return df
 
 
@@ -2527,7 +3201,9 @@ def _boolify_series(series: pd.Series, na_handling: str = None):
         series = series.replace(["true", "t", "1", "y", "yes"], 1)
         series = series.replace(["false", "f", "0", "n", "no"], 0)
         # Convert common string representations of missing values to NaN
-        none_patterns = ["none", "nan", "null", "na", "n/a", "-", "unknown"]
+        # "<na>" and "" are how missing text values read after astype(str) (pandas'
+        # string dtype and CSV blanks); without them a blank became True.
+        none_patterns = ["none", "nan", "null", "na", "n/a", "-", "unknown", "<na>", ""]
         series = series.replace(none_patterns, pd.NA)
 
     # Handle NA values before boolean conversion
@@ -2553,9 +3229,12 @@ def _boolify_column_in_df(df: pd.DataFrame, field: str, na_handling: str = None)
     elif na_handling == "na_true":
         na_handling = "true"
     elif na_handling is None:
-        warnings.warn(
-            f"No NA handling specified for boolean field '{field}'. Defaulting to 'na_false'."
-        )
+        # Only worth saying when something is missing: a field made by a calc (a rule, or "every sale is valid")
+        # has no blanks for the choice to apply to.
+        if series.isna().any():
+            warnings.warn(
+                f"No NA handling specified for boolean field '{field}'. Defaulting to 'na_false'."
+            )
         na_handling = "false"
     else:
         raise ValueError(
@@ -2580,11 +3259,14 @@ def _enrich_universe_spatial_lag(
 
     s_sl = settings.get("data", {}).get("process", {}).get("enrich", {}).get("spatial_lag", {})
 
-    if "floor_area_ratio" not in df:
+    only, _ = spatial_lag_plan(s_sl)
+    extra_fields = s_sl.get("fields", {})
+    # With `only: true` the derived inputs are worked out only when asked for.
+    if "floor_area_ratio" not in df and (not only or "floor_area_ratio" in extra_fields):
         df["floor_area_ratio"] = div_series_z_safe(
             df[f"bldg_area_finished_{unit}"], df[f"land_area_{unit}"]
         )
-    if "bedroom_density" not in df and "bldg_rooms_bed" in df:
+    if "bedroom_density" not in df and "bldg_rooms_bed" in df and (not only or "bedroom_density" in extra_fields):
         df["bedroom_density"] = div_series_z_safe(
             df["bldg_rooms_bed"], df[f"land_area_{unit}"]
         )
@@ -2609,9 +3291,17 @@ def _enrich_universe_spatial_lag(
         "bldg_condition_num": 5,
     }
 
-    extra_fields = s_sl.get("fields", {})
+    if only:
+        # `only: true`: exactly the fields listed, none of the defaults above.
+        value_fields = {}
     for key in extra_fields:
         value_fields[key] = extra_fields[key]
+    missing = [key for key in extra_fields if key not in df]
+    if missing:
+        warnings.warn(
+            f"data.process.enrich.spatial_lag.fields: {missing} not in the data for model group "
+            f"'{model_group}'; no spatial lag for them."
+        )
 
 
     # Build a cKDTree from df_sales coordinates
@@ -2629,6 +3319,22 @@ def _enrich_universe_spatial_lag(
 
         # Choose the number of nearest neighbors to use
         k = value_fields[value_field]
+
+        if len(df_train_univ) <= k:
+            # Not enough sample parcels to find k neighbors. cKDTree pads the result
+            # with index == len(coords_train), so `parcel_values[indices]` below would
+            # raise IndexError. Mirror the sale-price lag's handling: warn and write
+            # zeros rather than omitting the column, because a missing column becomes a
+            # KeyError deep inside the model runner and takes down every other model
+            # group with it. A small model group is a fact about the jurisdiction, not
+            # a configuration error -- see advanced_settings.md 4.8, which documents
+            # this lag as skipped rather than fatal.
+            warnings.warn(
+                f"Spatial lag for '{value_field}' in model group '{model_group}': only "
+                f"{len(df_train_univ)} sample parcels (need > {k}); writing zeros."
+            )
+            df[f"spatial_lag_{value_field}"] = 0
+            continue
 
         # Query the tree: for each parcel in df_universe, find the k nearest parcels
         # distances: shape (n_universe, k); indices: corresponding indices in df_sales
@@ -2686,7 +3392,7 @@ def _enrich_df_basic(
 
     supkey = "sales" if is_sales else "universe"
     
-    for word in ["ref_tables", "calc", "tweak"]:
+    for word in ["ref_tables", "calc", "tweak", "drop_fields"]:
         val = s_enrich_this.get(word)
         if val is None:
             continue
@@ -2700,6 +3406,7 @@ def _enrich_df_basic(
     s_ref = s_enrich_this.get("ref_tables", {}).get(supkey, [])
     s_calc = s_enrich_this.get("calc", {}).get(supkey, {})
     s_tweak = s_enrich_this.get("tweak", {}).get(supkey, {})
+    s_drop = s_enrich_this.get("drop_fields", {}).get(supkey, [])
 
     # reference tables:
     df = _perform_ref_tables(df, s_ref, dataframes, verbose=verbose)
@@ -2709,6 +3416,9 @@ def _enrich_df_basic(
 
     # tweaks:
     df = perform_tweaks(df, s_tweak)
+
+    # drop scratch fields:
+    df = _drop_fields(df, s_drop)
 
     # enrich year built:
     df = _enrich_year_built(df, settings, is_sales)
@@ -2862,9 +3572,11 @@ def _enrich_df_overture(
         bbox = gdf.to_crs("EPSG:4326").total_bounds
 
         # Fetch building data
+        progress.report("footprints", message="Downloading buildings", sub=0.0, part="footprints")
         buildings = overture_service.get_buildings(
             bbox, use_cache=s_overture.get("cache", True), unit=unit, verbose=verbose
         )
+        progress.report("footprints", message="Matching buildings to parcels", sub=0.8, part="footprints")
 
         if not buildings.empty:
             # Calculate building footprints
@@ -2936,13 +3648,19 @@ def _enrich_permits(
     s_enrich_this: dict,
     dataframes: dict[str, pd.DataFrame],
     settings: dict,
-    is_sales: bool = False,
+    is_sales: bool,
     verbose: bool = False,
 ) -> pd.DataFrame:
+    # is_sales is deliberately required, with no default: the sales and universe
+    # processors expect different frames and ask their questions relative to different
+    # dates, so silently defaulting one way sends the wrong frame to the wrong one.
     s_permits = s_enrich_this.get("permits", {})
 
     sources = s_permits.get("sources", [])
-    if sources is None:
+    # A missing, empty, or None sources list means there is nothing to enrich. Without
+    # this guard the source loop never runs, df_all_permits stays None, and the
+    # downstream processing raises a TypeError on it.
+    if not sources:
         return df_in
 
     df = df_in.copy()
@@ -2996,13 +3714,16 @@ def _enrich_polar_coordinates(
     gdf = gdf_in[["key", "geometry"]].copy()
 
     longitude, latitude = get_center(settings, gdf)
+    # locality.center is in degrees (EPSG:4326). Without it, get_center gives the middle of the
+    # parcels in their own coordinates. Either way, place the point in the coordinates it's in.
+    center_crs = "EPSG:4326" if settings.get("locality", {}).get("center") else gdf_in.crs
 
     crs = get_crs(gdf, "equal_area")
     gdf = gdf.to_crs(crs)
 
     # convert longitude, latitude, to same point space as gdf:
     point = Point(longitude, latitude)
-    single_point_gdf = gpd.GeoDataFrame({"geometry": [point]}, crs=gdf_in.crs)
+    single_point_gdf = gpd.GeoDataFrame({"geometry": [point]}, crs=center_crs)
     single_point_gdf = single_point_gdf.to_crs(crs)
 
     x_center = single_point_gdf.geometry.x.iloc[0]
@@ -3258,7 +3979,7 @@ def _perform_spatial_joins(
         gdf_no_geometry.to_parquet("out/errors/parcels_no_geometry.parquet")
         gdf_no_geometry.to_csv("out/errors/parcels_no_geometry.csv", index=False)
         gdf_no_geom_keys = gdf_no_geometry["key"].values
-        with open("out/errors/parcels_no_geometry_keys.txt", "w") as f:
+        with open("out/errors/parcels_no_geometry_keys.txt", "w", encoding="utf-8") as f:
             for key in gdf_no_geom_keys:
                 f.write(f"{key}\n")
         gdf_merged = gdf_merged.dropna(subset=["geometry"])
@@ -3479,9 +4200,22 @@ def _do_perform_distance_calculations_osm(
     _id: str,
     max_distance: float = None,
     unit: str = "km",
+    parcels_proj: gpd.GeoDataFrame = None,
 ) -> pd.DataFrame:
-    """Perform a divide-by-zero-safe nearest neighbor spatial join to calculate
-    distances.
+    """Nearest-neighbor distance + proximity for one OSM feature class.
+
+    Produces ``dist_to_<id>`` (target unit; NaN beyond ``max_distance``), ``within_<id>``
+    (bool), and ``proximity_to_<id>`` (``max(dist) - dist``; 0 beyond range).
+
+    Two performance levers vs. the previous implementation, both behavior-preserving:
+
+    1. **Buffer pre-filter** — when ``max_distance`` is set, only parcels intersecting the
+       features buffered by ``max_distance`` can be in range, so the (expensive) nearest
+       join runs on just those; everyone else gets ``proximity 0`` / ``within False``
+       without a join. This is the same pattern the source-shapefile path uses, and is a
+       big win for sparse features (rivers) and the per-named-feature ``store_top`` calls.
+    2. **Reproject once** — pass ``parcels_proj`` (parcels already in the equal-distance
+       CRS) and we skip re-projecting all parcels on every feature/named-feature call.
     """
     unit_factors = {"m": 1, "km": 0.001, "mile": 0.000621371, "ft": 3.28084}
     if unit not in unit_factors:
@@ -3496,16 +4230,13 @@ def _do_perform_distance_calculations_osm(
             f"Duplicate keys found before distance calculation for '{_id}.' This should not happen."
         )
 
-    if max_distance is not None:
-        # Convert max_distance to meters (since our distances are in meters)
-        max_distance_m = max_distance / unit_factors[unit]
-    else:
-        max_distance_m = None
+    max_distance_m = (max_distance / unit_factors[unit]) if max_distance is not None else None
 
     print(f"Calculating distance, id={_id}, max_distance={max_distance}, unit={unit}, max_distance (in meters)={max_distance_m}")
 
-    # Construct cache signature
+    # Construct cache signature ("v" bumped: pre-filter + reproject-once implementation)
     signature = {
+        "v": 2,
         "crs": crs.name,
         "_id": _id,
         "max_distance": max_distance,
@@ -3521,56 +4252,60 @@ def _do_perform_distance_calculations_osm(
     if df_out is not None:
         return df_out
 
-    # Project geometries
-    df_projected = df_in.to_crs(crs).copy()
-    gdf_projected = gdf_in.to_crs(crs).copy()
-
-    # Calculate distances for all parcels first
-    nearest = gpd.sjoin_nearest(
-        df_projected, gdf_projected, how="left", distance_col="distance", max_distance=max_distance_m
-    )
-
-    # Handle duplicates by keeping shortest distance
-    if nearest.duplicated(subset="key").sum() > 0:
-        nearest = nearest.sort_values("distance").drop_duplicates("key")
-
-    # Create distance series (distances are in meters at this point)
-    distance_series = pd.Series(nearest["distance"].values, index=nearest.index)
-
-    # Initialize within flag
-    within_series = pd.Series(False, index=df_projected.index)
-
-    if max_distance is not None:
-        # Mark parcels within max_distance
-        within_series[distance_series <= max_distance_m] = True
-
-        # Set distances beyond max_distance to max_distance + 1 (in the target unit)
-        distance_series[distance_series > max_distance_m] = (
-            max_distance + 1
-        ) / unit_factors[unit]
-
-        # Convert all distances to target unit
-        distance_series = distance_series * unit_factors[unit]
+    # Parcels in the equal-distance CRS. Reuse the caller's pre-projected frame when given
+    # (so we don't re-project all parcels once per feature / named-feature call).
+    if parcels_proj is not None and parcels_proj.crs is not None and parcels_proj.crs == crs:
+        df_projected = parcels_proj
     else:
-        # If no max_distance, all parcels are considered "within"
-        within_series[:] = True
-        # Convert distances to target unit
-        distance_series = distance_series * unit_factors[unit]
+        df_projected = df_in.to_crs(crs)
+    gdf_projected = gdf_in.to_crs(crs)
 
-    proximity_series = np.max(distance_series) - distance_series
+    # distance in METERS, indexed like df_projected; NaN == beyond range / no match
+    dist_m = pd.Series(np.nan, index=df_projected.index)
+    within = pd.Series(False, index=df_projected.index)
 
-    # Create output DataFrame with new columns
+    def _nearest_distances(parcels_subset):
+        """Nearest-feature distance (m) per parcel, indexed by parcels_subset.index."""
+        nn = gpd.sjoin_nearest(
+            parcels_subset, gdf_projected, how="left", distance_col="__dist_m"
+        ).drop(columns=["index_right"], errors="ignore")
+        # sjoin_nearest emits one row per tie; keep the shortest distance per parcel
+        if nn.index.has_duplicates:
+            nn = nn.sort_values("__dist_m")
+            nn = nn[~nn.index.duplicated(keep="first")]
+        return nn["__dist_m"]
+
+    if max_distance_m is not None:
+        # Only parcels intersecting the features' max_distance buffer can be in range.
+        buffered = gdf_projected[["geometry"]].copy()
+        buffered["geometry"] = buffered.geometry.buffer(max_distance_m)
+        in_range = gpd.sjoin(df_projected, buffered, how="inner", predicate="intersects")
+        in_range_idx = in_range.index.unique()
+        if len(in_range_idx) > 0:
+            d = _nearest_distances(df_projected.loc[in_range_idx])
+            dist_m.loc[d.index] = d
+            within.loc[d.index] = True
+    else:
+        d = _nearest_distances(df_projected)
+        dist_m.loc[d.index] = d
+        within[:] = True
+
+    # Convert to target unit; far/no-match parcels stay NaN -> proximity 0 (as before).
+    dist_unit = dist_m * unit_factors[unit]
+    max_finite = dist_unit.max()  # Series.max() skips NaN
+    if pd.notna(max_finite):
+        proximity = (max_finite - dist_unit).fillna(0.0)
+    else:
+        proximity = pd.Series(0.0, index=dist_unit.index)
+
     new_df = pd.DataFrame(
         {
-            f"dist_to_{_id}": distance_series,
-            f"within_{_id}": within_series,
-            f"proximity_to_{_id}": proximity_series
+            f"dist_to_{_id}": dist_unit,
+            f"within_{_id}": within,
+            f"proximity_to_{_id}": proximity,
         },
         index=df_projected.index,
     )
-
-    # Fill null proximity with 0.0 (maximum distance)
-    new_df[f"proximity_to_{_id}"] = new_df[f"proximity_to_{_id}"].fillna(0.0)
 
     # Combine with original DataFrame
     df_out = pd.concat([df_in, new_df], axis=1)
@@ -3789,6 +4524,53 @@ def _do_get_calc_cols(df_entry: dict) -> list[str]:
     return fields_in_calc
 
 
+def _drop_fields(
+    df_in: pd.DataFrame, fields: list, rename_map: dict = None
+) -> pd.DataFrame:
+    """Drop the columns named in a ``drop_fields`` block.
+
+    Intended for scratch/intermediate columns that a ``calc`` block needs in order to
+    compute something else, but which shouldn't survive into the modeling data. Missing
+    fields are ignored, so the operation is idempotent and safe to re-run.
+
+    Parameters
+    ----------
+    df_in : pandas.DataFrame
+        Input DataFrame.
+    fields : list
+        List of column names to drop. Canonical (renamed) names are matched first; if a
+        name isn't found, it is retried through ``rename_map`` as a source-column name.
+        A name with ``*`` is a pattern (``fnmatch``), for columns named as they're made,
+        such as the distances to each of the largest features: ``dist_to_osm_parks_*``.
+    rename_map : dict, optional
+        Optional mapping of original to renamed columns.
+
+    Returns
+    -------
+    pandas.DataFrame
+        DataFrame with the named columns removed.
+    """
+    if not isinstance(fields, list):
+        warnings.warn(
+            f"`drop_fields` must be a list of column names, found {type(fields)}. Nothing will be dropped."
+        )
+        return df_in
+    import fnmatch
+
+    to_drop = []
+    for field in fields:
+        if isinstance(field, str) and "*" in field:
+            to_drop += [c for c in df_in.columns if isinstance(c, str) and fnmatch.fnmatchcase(c, field)]
+        elif field in df_in.columns:
+            to_drop.append(field)
+        elif rename_map and rename_map.get(field) in df_in.columns:
+            to_drop.append(rename_map[field])
+    to_drop = list(dict.fromkeys(to_drop))
+    if not to_drop:
+        return df_in
+    return df_in.drop(columns=to_drop)
+
+
 def load_dataframe(
     entry: dict,
     settings: dict,
@@ -3805,18 +4587,28 @@ def load_dataframe(
     if filename == "":
         return None
     filename = f"in/{filename}"
-    ext = str(filename).split(".")[-1]
+    ext = str(filename).split(".")[-1].lower()
+    layer = entry.get("layer")  # GeoPackage only: which layer to read (default: the first)
+    # CSV only: the file's text encoding ("auto": worked out from the file; none: pandas' default, UTF-8).
+    encoding = resolve_encoding(filename, entry.get("encoding")) if ext == "csv" else None
 
-    column_names = _snoop_column_names(filename)
+    column_names = snoop_column_names(filename, layer, encoding)
 
     e_load = entry.get("load", {})
 
-    # Get all calc and tweak operations in order they appear
+    # Get all calc, tweak, and drop_fields operations in order they appear
     operation_order = []
     for key in entry:
-        if "calc" in key or "tweak" in key:  # Match any key containing calc or tweak
-            op_type = "calc" if "calc" in key else "tweak"
-            operation_order.append({"type": op_type, "operations": entry[key]})
+        # Match any key containing calc, tweak, or drop_fields
+        if "calc" in key:
+            op_type = "calc"
+        elif "tweak" in key:
+            op_type = "tweak"
+        elif "drop_fields" in key:
+            op_type = "drop_fields"
+        else:
+            continue
+        operation_order.append({"type": op_type, "operations": entry[key]})
     
     # Get all fields used in aggregation operations
     dupes = get_dupes(entry, None, "geometry" in column_names)
@@ -3867,7 +4659,10 @@ def load_dataframe(
     fields_in_agg = [f for f in agg_fields if f in column_names]
     cols_to_load += fields_in_agg
     
-    cols_to_load = list(set(cols_to_load))
+    # Keep the source file's column order so anything that falls back to "the first
+    # column" (e.g. de-dupe keys) is deterministic; set() order varies between runs.
+    wanted = set(cols_to_load)
+    cols_to_load = [c for c in column_names if c in wanted] + sorted(wanted - set(column_names))
     
     is_geometry = False
     if "geometry" in column_names and "geometry" not in cols_to_load:
@@ -3888,10 +4683,23 @@ def load_dataframe(
         csv_dtype_map = {}
         for key in dtype_map:
             dtype_value = dtype_map[key]
-            if dtype_value == "datetime":
+            # Read dates and booleans as text; they are converted after loading (CSV
+            # has no boolean type, and read_csv can't parse "Y"/"N" as bool itself).
+            if dtype_value in ("datetime", "bool", "boolean"):
                 dtype_value = "string"
             csv_dtype_map[key] = dtype_value
-        df = pd.read_csv(filename, usecols=cols_to_load, dtype=csv_dtype_map)
+        df = pd.read_csv(filename, usecols=cols_to_load, dtype=csv_dtype_map, encoding=encoding)
+    elif ext in GIS_EXTENSIONS:
+        attrs = [c for c in cols_to_load if c != "geometry"]
+        df = gpd.read_file(
+            filename,
+            layer=layer,
+            columns=attrs,
+            read_geometry="geometry" in cols_to_load,
+            engine="pyogrio",
+        )
+        if "geometry" in df:
+            df = ensure_geometries(df, geom_col="geometry", crs=df.crs)
     else:
         raise ValueError(f"Unsupported file extension: {ext}")
     
@@ -3955,6 +4763,8 @@ def load_dataframe(
             df = perform_calculations(df, operation["operations"], rename_map)
         elif op_type == "tweak":
             df = perform_tweaks(df, operation["operations"], rename_map)
+        elif op_type == "drop_fields":
+            df = _drop_fields(df, operation["operations"], rename_map)
 
     if fields_cat is None:
         fields_cat = get_fields_categorical(settings, include_boolean=False)
@@ -4022,7 +4832,10 @@ def load_dataframe(
         gdf: gpd.GeoDataFrame = gpd.GeoDataFrame(df, geometry="geometry", crs=df.crs)
         
         pre_len = len(gdf)
-        gdf = clean_geometry(gdf, ensure_polygon=True)
+        # Parcels and areas are polygons; a layer of only points or lines (schools, roads: distances)
+        # keeps them.
+        has_polygons = gdf.geometry.geom_type.isin(["Polygon", "MultiPolygon"]).any()
+        gdf = clean_geometry(gdf, ensure_polygon=bool(has_polygons))
         post_len = len(gdf)
         
         perc_len = (pre_len-post_len)/pre_len
@@ -4041,14 +4854,47 @@ def load_dataframe(
     return df
 
 
-def _snoop_column_names(filename: str) -> list[str]:
-    """Retrieve column names from a file without loading full data."""
-    ext = str(filename).split(".")[-1]
+# GeoPackage and shapefile, read through GDAL (pyogrio). A shapefile's sidecar files
+# (.shx, .dbf, .prj, ...) must sit next to the .shp in in/.
+GIS_EXTENSIONS = ("gpkg", "shp", "geojson")
+
+
+def snoop_column_names(filename: str, layer: str | None = None, encoding: str | None = None) -> list[str]:
+    """Read a file's column names without loading its data.
+
+    Parameters
+    ----------
+    filename : str
+        A parquet, GeoParquet, CSV or GIS file (any of ``GIS_EXTENSIONS``).
+    layer : str or None
+        A GIS file's layer; None for its first.
+    encoding : str or None
+        A CSV's text encoding; None for pandas' default (UTF-8).
+
+    Returns
+    -------
+    list[str]
+        The column names, in the file's order. A GIS file's geometry, when it has one, is ``"geometry"``, last.
+
+    Raises
+    ------
+    ValueError
+        For a file of any other kind.
+    """
+    ext = str(filename).split(".")[-1].lower()
     if ext == "parquet" or ext == "geoparquet":
         parquet_file = pq.ParquetFile(filename)
         return parquet_file.schema.names
     elif ext == "csv":
-        return pd.read_csv(filename, nrows=0).columns.tolist()
+        return pd.read_csv(filename, nrows=0, encoding=encoding).columns.tolist()
+    elif ext in GIS_EXTENSIONS:
+        import pyogrio
+
+        info = pyogrio.read_info(filename, layer=layer)
+        names = list(info["fields"])
+        if info.get("geometry_type"):
+            names.append("geometry")
+        return names
     raise ValueError(f'Unsupported file extension: "{ext}"')
 
 
@@ -4091,6 +4937,10 @@ def _handle_duplicated_rows(
 ) -> pd.DataFrame:
     """Handle duplicated rows in a DataFrame based on specified rules."""
     if dupes == "allow":
+        return df_in
+    # get_dupes() resolves the "allow" string to {"allow": True}; honor it here so a keyed
+    # source declared dupes:"allow" keeps ALL rows instead of silently de-duping on key.
+    if isinstance(dupes, dict) and dupes.get("allow"):
         return df_in
     subset = dupes.get("subset", "key")
     if not isinstance(subset, list):
@@ -4410,8 +5260,8 @@ def _merge_dict_of_dfs(
             )
             continue
         child_fields = conflicts[base_field]
-        # conflicts[] holds only the suffixed child columns (the base is not in the
-        # list), so a single secondary source is a valid reconciliation target.
+        # One clashing frame is enough: its values fill the first frame's blanks (with ">1", a field that only
+        # two frames carry kept the first frame's blanks and silently dropped the second's values).
         # Reconcile rules are global (universe and sales merges alike): skip any
         # source that does not participate in this merge.
         child_fields = [c for c in child_fields if c in df_merged.columns]
@@ -4493,9 +5343,11 @@ def _write_canonical_splits(sup: SalesUniversePair, settings: dict, verbose: boo
     instructions = settings.get("modeling", {}).get("instructions", {})
     test_train_frac = instructions.get("test_train_frac", 0.8)
     random_seed = instructions.get("random_seed", 1337)
+    n_folds = int(instructions.get("cv_folds", 5))
     for model_group in model_groups:
         _do_write_canonical_split(
-            model_group, df_sales, settings, test_train_frac, random_seed, verbose
+            model_group, df_sales, settings, test_train_frac, random_seed, verbose,
+            n_folds=n_folds,
         )
 
 
@@ -4718,8 +5570,11 @@ def _perform_canonical_split(
     rs = settings.get("analysis", {}).get("ratio_study", {})
     look_back_years = rs.get("look_back_years", 1)
 
+    # Per-model-group window: this is where each group narrows to its own use_sales_from
+    # (the cleaning/clip stages kept the widest floor). Falls back to the default/global
+    # window when no per-group override is configured.
     from openavmkit.utilities.settings import resolve_use_sales_from
-    use_sales_from_impr, use_sales_from_vacant = resolve_use_sales_from(settings)
+    use_sales_from_impr, use_sales_from_vacant = resolve_use_sales_from(settings, model_group=model_group)
 
     val_date = get_valuation_date(settings)
 
@@ -4892,25 +5747,222 @@ def _perform_canonical_split(
     return df_test, df_train
 
 
+def _assign_grouped_folds(
+    df: pd.DataFrame,
+    n_folds: int,
+    random_seed: int,
+    strat_fields: list[str] | None,
+) -> pd.Series:
+    """Assign each row of ``df`` to one of ``n_folds`` folds, grouped by parcel ``key``.
+
+    All sales of a given parcel (``key``) land in the same fold — folding by ``key_sale``
+    would let a repeat-sale parcel appear in both a fold's train and its holdout, an
+    entity-level training leak (and the AVM's generalization target is the parcel, not the
+    transaction). Folds are also stratified on ``strat_fields`` (via a combined label) for
+    metric stability, but stratification is the negotiable part: when strata are too thin
+    for ``StratifiedGroupKFold`` the most-granular field is dropped and it retries,
+    ultimately degrading to plain ``GroupKFold``. Grouping is never dropped.
+
+    Returns an integer fold-index Series aligned to ``df.index`` (values 0..n_splits-1).
+    """
+    folds = pd.Series(-1, index=df.index, dtype=int)
+    if len(df) == 0:
+        return folds
+
+    groups = df["key"].astype(str).values
+    n_groups = len(np.unique(groups))
+    # Can't make more folds than we have parcels.
+    n_splits = min(n_folds, n_groups)
+    if n_splits < 2:
+        folds[:] = 0
+        return folds
+
+    def _group_kfold():
+        splitter = GroupKFold(n_splits=n_splits)
+        for fold_idx, (_, holdout_pos) in enumerate(splitter.split(df, None, groups)):
+            folds.iloc[holdout_pos] = fold_idx
+        return folds
+
+    fields = list(strat_fields) if strat_fields else []
+    while True:
+        label = _build_strat_label(df, fields) if fields else None
+        if label is None:
+            return _group_kfold()
+        try:
+            splitter = StratifiedGroupKFold(
+                n_splits=n_splits, shuffle=True, random_state=random_seed
+            )
+            for fold_idx, (_, holdout_pos) in enumerate(
+                splitter.split(df, label, groups)
+            ):
+                folds.iloc[holdout_pos] = fold_idx
+            return folds
+        except ValueError:
+            # A stratum was too thin for this many splits — drop the most granular field
+            # and retry. Grouping (the leakage guarantee) is preserved throughout.
+            if not fields:
+                return _group_kfold()
+            fields = fields[:-1]
+
+
+def _perform_canonical_folds(
+    model_group: str,
+    df_sales_in: pd.DataFrame,
+    settings: dict,
+    n_folds: int = 5,
+    random_seed: int = 1337,
+    verbose: bool = False,
+) -> pd.DataFrame:
+    """Assign parcel-grouped, stratified CV folds for one model group.
+
+    Returns a DataFrame with columns ``key_sale``, ``key``, ``fold``, ``train_eligible``.
+    Post-valuation sales (``sale_age_days < 0``) never train under any scenario, so they get
+    ``train_eligible=False`` and ``fold=-1`` — they are covered in the holdout report via the
+    full-refit (Phase 2) model, not via the fold models. The three-tier temporal balancing
+    the single-split path uses is unnecessary here: every trainable sale lands in the holdout
+    exactly once (100% coverage), so the "enough recent sales in test" floor is automatic.
+    """
+    if verbose:
+        print(f"\nMaking canonical {n_folds}-fold CV split for model group {model_group}...")
+
+    from openavmkit.utilities.settings import resolve_use_sales_from
+    use_sales_from_impr, use_sales_from_vacant = resolve_use_sales_from(
+        settings, model_group=model_group
+    )
+
+    df = df_sales_in[df_sales_in["model_group"].eq(model_group)].copy()
+    df = _boolify_column_in_df(df, "vacant_sale", "na_false")
+
+    # Apply per-type use_sales_from thresholds (mirrors _perform_canonical_split).
+    if use_sales_from_impr is not None or use_sales_from_vacant is not None:
+        is_vac = df["vacant_sale"].fillna(False)
+        keep = pd.Series(True, index=df.index)
+        if use_sales_from_impr is not None:
+            keep &= is_vac | df["sale_year"].ge(use_sales_from_impr)
+        if use_sales_from_vacant is not None:
+            keep &= ~is_vac | df["sale_year"].ge(use_sales_from_vacant)
+        df = df[keep]
+
+    # Post-valuation sales never train.
+    is_post_val = df["sale_age_days"].lt(0)
+    df_trainable = df[~is_post_val].copy()
+    df_post = df[is_post_val].copy()
+
+    # Combined stratification label: vacancy flag + the improved strat fields (which append
+    # sale_year). Folding V/I into one label (rather than splitting into separate V/I streams)
+    # keeps a parcel that sold both vacant and improved from splitting across streams. Vacant
+    # rows have null age/area — _build_strat_label bins those to -1.
+    instr = settings.get("modeling", {}).get("instructions", {})
+    strat_fields = ["vacant_sale"] + _resolve_strat_fields_improved(
+        df_trainable, settings, instr.get("test_strat_fields_improved", None)
+    )
+    strat_fields = [f for f in strat_fields if f in df_trainable.columns]
+
+    fold_idx = _assign_grouped_folds(df_trainable, n_folds, random_seed, strat_fields)
+
+    # Diagnostic: repeat-sale parcels are exactly where parcel-grouping matters.
+    if len(df_trainable) > 0 and verbose:
+        per_parcel = df_trainable.groupby("key")["key_sale"].nunique()
+        n_repeat = int((per_parcel > 1).sum())
+        print(
+            f"--> {len(df_trainable)} trainable sales across {len(per_parcel)} parcels; "
+            f"{n_repeat} parcel(s) have >1 trainable sale "
+            f"({'grouping is active' if n_repeat else 'grouping is a no-op'})."
+        )
+
+    out_trainable = pd.DataFrame({
+        "key_sale": df_trainable["key_sale"].astype(str).values,
+        "key": df_trainable["key"].astype(str).values,
+        "fold": fold_idx.values,
+        "train_eligible": True,
+    })
+    out_post = pd.DataFrame({
+        "key_sale": df_post["key_sale"].astype(str).values,
+        "key": df_post["key"].astype(str).values,
+        "fold": -1,
+        "train_eligible": False,
+    })
+    result = pd.concat([out_trainable, out_post], ignore_index=True)
+
+    if verbose and len(out_trainable) > 0:
+        counts = out_trainable["fold"].value_counts().sort_index()
+        print(f"--> fold sizes (trainable): {counts.to_dict()}; post-val: {len(out_post)}")
+
+    return result
+
+
+def _read_provided_test_keys(filename: str) -> set:
+    """Read a user-supplied set of test (holdout) sale keys from ``in/<filename>``.
+
+    The file is a CSV; the ``key_sale`` column is used if present, otherwise the first
+    column. Values are returned as a set of strings. See ``modeling.instructions.test_keys_file``.
+    """
+    path = f"in/{filename}"
+    if not os.path.exists(path):
+        raise FileNotFoundError(
+            f"modeling.instructions.test_keys_file is set but '{path}' was not found."
+        )
+    df = pd.read_csv(path)
+    col = "key_sale" if "key_sale" in df.columns else df.columns[0]
+    return set(df[col].astype(str))
+
+
 def _do_write_canonical_split(
     model_group: str,
     df_sales_in: pd.DataFrame,
     settings: dict,
     test_train_fraction: float = 0.8,
     random_seed: int = 1337,
-    verbose: bool = False
+    verbose: bool = False,
+    n_folds: int = 1,
 ):
     """Write the canonical split keys (train and test) for a given model group to disk.
     Also performs outlier detection on training data if enabled in settings.
-    """
-    # Get initial split
-    df_test, df_train = _perform_canonical_split(
-        model_group, df_sales_in, settings, test_train_fraction, random_seed, verbose
-    )
 
-    # Get initial keys
-    train_keys = df_train["key_sale"].values
-    test_keys = df_test["key_sale"].values
+    When ``n_folds > 1`` (and no user-provided ``test_keys_file``), writes parcel-grouped
+    CV fold assignments to ``folds.csv`` instead of the single train/test split. The
+    ``test_keys_file`` assessor path always uses the single split (it pins a specific
+    holdout that CV would violate).
+    """
+    instr = settings.get("modeling", {}).get("instructions", {})
+    test_keys_file = instr.get("test_keys_file")
+
+    outpath = f"out/models/{model_group}/_data"
+    os.makedirs(outpath, exist_ok=True)
+
+    if n_folds and n_folds > 1 and not test_keys_file:
+        folds_df = _perform_canonical_folds(
+            model_group, df_sales_in, settings, n_folds, random_seed, verbose
+        )
+        folds_df.to_csv(f"{outpath}/folds.csv", index=False)
+        return
+
+    if test_keys_file:
+        # The user supplied their own holdout. This is the "I am the assessor and I know
+        # which sales were held out of my roll" case: the provided keys define the test
+        # set so that both openavmkit and the assessor are scored on the same, genuinely
+        # held-out sales. Training = everything else for this model group, minus
+        # post-valuation sales (which never train, regardless of the split source).
+        provided = _read_provided_test_keys(test_keys_file)
+        mg_sales = df_sales_in[df_sales_in["model_group"].eq(model_group)]
+        in_test = mg_sales["key_sale"].astype(str).isin(provided)
+        is_post_val = mg_sales["sale_age_days"].lt(0)
+        test_keys = mg_sales.loc[in_test, "key_sale"].values
+        train_keys = mg_sales.loc[~in_test & ~is_post_val, "key_sale"].values
+        if verbose:
+            print(
+                f"Using user-provided test keys from in/{test_keys_file}: "
+                f"{len(test_keys)} test / {len(train_keys)} train for {model_group}"
+            )
+    else:
+        # Get initial split
+        df_test, df_train = _perform_canonical_split(
+            model_group, df_sales_in, settings, test_train_fraction, random_seed, verbose
+        )
+
+        # Get initial keys
+        train_keys = df_train["key_sale"].values
+        test_keys = df_test["key_sale"].values
 
     # Create output directory and save keys
     outpath = f"out/models/{model_group}/_data"
@@ -4924,10 +5976,28 @@ def _do_write_canonical_split(
 
 
 
-def _read_split_keys(model_group: str):
+def read_split_keys(model_group: str):
     """Read the train and test split keys for a model group from disk.
 
-    Returns empty arrays (with a warning) when keys are missing — happens for
+    Parameters
+    ----------
+    model_group : str
+        The model group, as named in ``out/models/``.
+
+    Returns
+    -------
+    tuple[numpy.ndarray, numpy.ndarray]
+        ``(test_keys, train_keys)``: the ``key_sale`` of each sale in the test and the training set, as strings.
+
+    In CV mode (`cv_folds > 1`) `_do_write_canonical_split` writes `folds.csv` instead of
+    `train_keys.csv` / `test_keys.csv`, so we fall back to the fold file and collapse it to
+    the same single split Phase 2 of `run_one_model_cv` uses: train = all trainable sales,
+    test = post-valuation sales (which never train). Callers that need genuine per-fold
+    membership must use `_read_fold_keys` directly — see `_enrich_sup_spatial_lag_for_model_group`,
+    which builds its neighbor surface out-of-fold precisely because this collapsed split
+    would otherwise let a fold's holdout sale feed its own spatial lag.
+
+    Returns empty arrays (with a warning) when neither file exists — happens for
     model groups that have sales records but no `valid_sale=True` rows, so
     `_write_canonical_splits` skips them. Callers either union keys across
     model groups (where empty contributes nothing) or feed into the existing
@@ -4937,11 +6007,61 @@ def _read_split_keys(model_group: str):
     train_path = f"{path}/train_keys.csv"
     test_path = f"{path}/test_keys.csv"
     if not os.path.exists(train_path) or not os.path.exists(test_path):
+        fold_data = _read_fold_keys(model_group)
+        if fold_data is not None:
+            train_keys = np.asarray(fold_data["train_all"], dtype=str)
+            test_keys = np.asarray(fold_data["post_val"], dtype=str)
+            return test_keys, train_keys
         warnings.warn(f"No split keys found for model group: {model_group} (returning empty)")
         return np.array([], dtype=str), np.array([], dtype=str)
     train_keys = pd.read_csv(train_path)["key_sale"].astype(str).values
     test_keys = pd.read_csv(test_path)["key_sale"].astype(str).values
     return test_keys, train_keys
+
+
+def _read_fold_keys(model_group: str):
+    """Read parcel-grouped CV fold assignments for a model group from disk.
+
+    Returns ``None`` when no ``folds.csv`` exists (e.g. legacy single-split mode, or a model
+    group skipped for lack of valid sales). Otherwise returns a dict:
+
+      - ``n_folds``: number of folds actually assigned
+      - ``folds``: list of ``(holdout_keys, train_keys)`` per fold, where ``train_keys`` are
+        all trainable sales NOT in this fold's holdout (post-val already excluded)
+      - ``train_all``: all trainable sale keys (post-val excluded) — Phase-2 training set
+      - ``post_val``: post-valuation sale keys (never train; scored by the Phase-2 model)
+      - ``key_to_fold``: parcel ``key`` -> fold index, for trainable parcels only. Folds are
+        parcel-grouped, so this is well-defined. Used by out-of-fold feature engineering
+        (see ``_enrich_sup_spatial_lag_for_model_group``).
+    """
+    path = f"out/models/{model_group}/_data/folds.csv"
+    if not os.path.exists(path):
+        return None
+    df = pd.read_csv(path)
+    df["key_sale"] = df["key_sale"].astype(str)
+    # train_eligible may round-trip through CSV as bool or "True"/"False" string.
+    te = df["train_eligible"]
+    if te.dtype != bool:
+        te = te.astype(str).str.strip().str.lower().isin(["true", "1"])
+    trainable = df[te]
+    post_val = df.loc[~te, "key_sale"].values
+    train_all = trainable["key_sale"].values
+    fold_ids = sorted(int(f) for f in trainable["fold"].unique())
+    folds = []
+    for f in fold_ids:
+        holdout_keys = trainable.loc[trainable["fold"] == f, "key_sale"].values
+        train_keys = trainable.loc[trainable["fold"] != f, "key_sale"].values
+        folds.append((holdout_keys, train_keys))
+    key_to_fold = dict(
+        zip(trainable["key"].astype(str).values, trainable["fold"].astype(int).values)
+    )
+    return {
+        "n_folds": len(fold_ids),
+        "folds": folds,
+        "train_all": train_all,
+        "post_val": post_val,
+        "key_to_fold": key_to_fold,
+    }
 
 
 def _tag_model_groups_sup(
@@ -5206,82 +6326,169 @@ def _process_permits_univ(
     settings: dict,
     verbose: bool = False,
 ):
+    """Enrich the parcel universe with demolition and renovation permit history.
+
+    This is the universe-frame counterpart to :func:`_process_permits_sales`. Where the
+    sales version asks each question relative to a *sale date*, this version asks it
+    relative to the *valuation date*: permits dated on or after the valuation date are
+    ignored, because the universe describes what each parcel looks like as of that date.
+
+    Adds the following columns to ``df_in``:
+
+    - ``last_permit_was_teardown`` -- True if the parcel's most recent permit on or
+      before the valuation date was a demolition permit.
+    - ``demo_date`` -- the date of that demolition permit, NaT when the last permit was
+      not a teardown or the parcel has no qualifying permits.
+    - ``is_renovated``, ``reno_date``, ``days_to_reno``, ``renovation_num``,
+      ``renovation_txt`` -- the most significant, then most recent, renovation on or
+      before the valuation date.
+    - ``bldg_effective_year_built`` -- only when ``calc_effective_age`` is set.
+
+    ``days_to_reno`` is negative (renovation precedes the valuation date), matching the
+    sales path's sign convention.
+    """
     calc_effective_age = s_permits.get("calc_effective_age", False)
+    valuation_date = get_valuation_date(settings)
+
+    df_univ = df_in.copy()
 
     # We might have multiple permits per key. We have multiple questions to answer:
 
-    # 1. Do we have a demolition permit? When was the demolition date?
-    df_demos = df_permits[df_permits["is_teardown"].eq(True)][["key", "date"]].copy()
+    # =========================================================================================#
+    #                              Process teardown universe                                   #
+    # =========================================================================================#
+
+    # 1. Was the most recent permit for this parcel a demolition permit?
+    if "is_teardown" in df_permits:
+        df_u = df_in[["key"]].copy()
+
+        df_permits_dated = df_permits.rename(columns={"date": "permit_date"})
+        df_u = df_u.merge(df_permits_dated, on="key", how="left")
+        df_u["valuation_date"] = valuation_date
+        # Ignore permits dated on or after the valuation date -- as of the valuation
+        # date they have not happened yet.
+        df_u.loc[df_u["permit_date"].ge(df_u["valuation_date"]), "permit_date"] = pd.NaT
+        # A row whose date was just voided must not contribute its teardown flag either,
+        # or a parcel with only future permits would be judged on one of them.
+        df_u.loc[pd.isna(df_u["permit_date"]), "is_teardown"] = False
+
+        # we could have multiple hits, we need to de-duplicate.
+        # most recent qualifying permit first (NaT sorts last), then keep it
+        df_u = df_u.sort_values(by=["permit_date"], ascending=[False], na_position="last")
+        df_u = df_u.drop_duplicates(subset=["key"], keep="first")
+
+        df_u["last_permit_was_teardown"] = df_u["is_teardown"].eq(True)
+        df_u = df_u.rename(columns={"permit_date": "demo_date"})
+        # demo_date is only meaningful when that last permit actually was a teardown
+        df_u.loc[~df_u["last_permit_was_teardown"], "demo_date"] = pd.NaT
+
+        # Now we know, for each parcel, if its last permit was for a teardown, and when
+        # it was torn down
+        df_univ = df_univ.merge(
+            df_u[["key", "last_permit_was_teardown", "demo_date"]], on="key", how="left"
+        )
+        df_univ["last_permit_was_teardown"] = (
+            df_univ["last_permit_was_teardown"].fillna(False).astype(bool)
+        )
+
+        if verbose:
+            n_teardown = int(df_univ["last_permit_was_teardown"].sum())
+            print(f"Identified {n_teardown} parcels whose last permit was a teardown.")
+
+    # =========================================================================================#
+    #                              Process renovation universe                                 #
+    # =========================================================================================#
 
     # 2. Do we have a renovation permit? When was the renovation date?
-    df_renos = df_permits[df_permits["is_renovation"].eq(True)][["key", "date"]].copy()
+    if "is_renovation" in df_permits:
 
-    # ==========================================================================================#
-    #                              Process teardown universe                                   #
-    # ==========================================================================================#
+        if "renovation_num" not in df_permits:
+            raise ValueError(
+                "Missing field 'renovation_num' in df_permits. Cannot process renovation permits."
+            )
+        if "renovation_txt" not in df_permits:
+            raise ValueError(
+                "Missing field 'renovation_txt' in df_permits. Cannot process renovation permits."
+            )
 
-    # We want to know -- was the most recent permit for this parcel a demolition permit?
+        df_renos = df_permits[df_permits["is_renovation"].eq(True)][
+            ["key", "date", "renovation_num", "renovation_txt", "is_renovation"]
+        ].copy()
 
-    df_u = df_in[["key"]].copy()
+        df_renos = df_renos.rename(
+            columns={"date": "reno_date", "is_renovation": "is_renovated"}
+        )
 
-    df_permits = df_permits.rename(columns={"date": "permit_date"})
-    df_u = df_u.merge(df_permits, on="key", how="left")
-    df_u["sale_date"] = get_valuation_date(settings)
-    # Ignore permits that happened AFTER the valuation date
-    df_u.loc[df_u["permit_date"].gt(df_u["sale_date"]), "permit_date"] = np.nan
+        df_u = df_in[["key"]].copy()
+        df_u = df_u.merge(df_renos, on="key", how="left")
+        df_u.loc[pd.isna(df_u["is_renovated"]), "is_renovated"] = False
+        df_u["valuation_date"] = valuation_date
+        df_u["days_to_reno"] = (df_u["reno_date"] - df_u["valuation_date"]).dt.days
 
-    # we could have multiple hits, we need to de-duplicate.
-    # find the permit date closest to the valuation date for each key
-    df_u = df_u.sort_values(by=["permit_date"], descending=[True])
-    df_u = df_u.drop_duplicates(subset=["key"], keep="first")
+        # Ignore renovations dated on or after the valuation date, and clear the rest of
+        # that row's renovation data along with it
+        df_u.loc[df_u["days_to_reno"].ge(0), "days_to_reno"] = np.nan
+        df_u.loc[pd.isna(df_u["days_to_reno"]), "reno_date"] = None
+        df_u.loc[pd.isna(df_u["days_to_reno"]), "renovation_num"] = np.nan
+        df_u.loc[pd.isna(df_u["days_to_reno"]), "renovation_txt"] = None
+        df_u.loc[pd.isna(df_u["days_to_reno"]), "is_renovated"] = False
 
-    df_u["last_permit_was_teardown"] = df_u[df_u["is_teardown"].eq(True)]
-    df_u = df_u.rename(columns={"permit_date": "demo_date"})
+        # Find the most significant renovation, and among those the most recent.
+        # days_to_reno is negative here, so descending puts the closest to the
+        # valuation date first -- same convention as the sales path.
+        df_u = df_u.sort_values(
+            by=["renovation_num", "days_to_reno"], ascending=[False, False]
+        )
+        df_u = df_u.drop_duplicates(subset=["key"], keep="first")
 
-    # Now we know, for each parcel, if it's last permit was for a teardown, and when it was torn down
-    df_univ = df_in.merge(
-        df_u[["key", "last_permit_was_teardown", "demo_date"]], on="key", how="left"
-    )
+        # Merge the results back onto df_universe
+        df_univ = df_univ.merge(
+            df_u[
+                [
+                    "key",
+                    "is_renovated",
+                    "reno_date",
+                    "days_to_reno",
+                    "renovation_num",
+                    "renovation_txt",
+                ]
+            ],
+            on="key",
+            how="left",
+        )
+        df_univ["is_renovated"] = df_univ["is_renovated"].fillna(False).astype(bool)
 
-    # ===========================================================================================#
-    #                              Process renovation universe                                  #
-    # ===========================================================================================#
-
-    valuation_date = get_valuation_date(settings)
-
-    df_u = df_in[["key"]].copy()
-
-    df_u = df_u.merge(df_renos, on="key", how="left")
-    df_u["sale_date"] = valuation_date
-    df_u["days_to_reno"] = (df_u["reno_date"] - df_u["sale_date"]).dt.days
-    # Ignore renovations that happened AFTER the valuation date
-    df_u.loc[df_u["days_to_reno"].ge(0), "days_to_reno"] = np.nan
-
-    # Find the most recent major renovation date:
-    df_u = df_u.sort_values(by=["renovation_num", "days_to_reno"], ascending=[False])
-    df_u = df_u.drop_duplicates(subset=["key"], keep="first")
-
-    # Merge the results back onto df_universe
-    df_univ = df_univ.merge(
-        df_u[["key", "reno_date", "days_to_reno", "renovation_num", "renovation_txt"]],
-        on="key",
-        how="left",
-    )
+        if verbose:
+            print(f"Identified {int(df_univ['is_renovated'].sum())} renovated parcels.")
+            for num, label in ((3, "major"), (2, "medium"), (1, "minor")):
+                n = int(df_univ["renovation_num"].eq(num).sum())
+                print(f"--> {n} {label} renovations.")
 
     if calc_effective_age:
+        if "renovation_num" not in df_univ:
+            raise ValueError(
+                "calc_effective_age requires renovation permits, but no 'is_renovation' "
+                "field was found in the permits data."
+            )
+        if "bldg_year_built" not in df_univ:
+            raise ValueError(
+                "calc_effective_age requires a 'bldg_year_built' field on the universe."
+            )
+
         # Calculate effective year built based on last major renovation
         if "bldg_effective_year_built" in df_univ:
             warnings.warn(
                 "bldg_effective_year_built already exists in df_univ, overwriting it."
             )
-            df_univ["bldg_effective_year_built"] = df_univ["bldg_effective_year_built"]
-        else:
-            df_univ["bldg_effective_year_built"] = df_univ["bldg_year_built"]
+        df_univ["bldg_effective_year_built"] = df_univ["bldg_year_built"]
 
-        # Major renovations reset the date to the current year
+        # Major renovations reset the date to the renovation year
         df_univ.loc[df_univ["renovation_num"].eq(3), "bldg_effective_year_built"] = (
             df_univ["reno_date"].dt.year
         )
+
+        # TODO: Medium renovations reset the date partially, which requires knowing a
+        # bunch of stuff. Minor renovations do not reset the date.
 
     return df_univ
 
@@ -5325,9 +6532,10 @@ def _process_permits_sales(
         df.loc[df["days_to_demo"].le(0), "days_to_demo"] = np.nan
 
         # we could have multiple hits, we need to de-duplicate.
-        # find the demo date closest to the sale for each key
+        # find the demo date closest to the sale for each SALE (a parcel can have several
+        # sales, and only one before the demolition is the teardown sale)
         df = df.sort_values(by=["days_to_demo"], ascending=[True])
-        df = df.drop_duplicates(subset=["key"], keep="first")
+        df = df.drop_duplicates(subset=["key_sale"], keep="first")
 
         max_days_to_demo = s_permits.get("max_days_to_demo", 365)
 
@@ -5341,8 +6549,8 @@ def _process_permits_sales(
         # Merge the results back onto df_sales
         # Now we know, for each sale, if it's a likely teardown sale and when it was torn down
         df_sales = df_sales.merge(
-            df[["key", "is_teardown_sale", "demo_date", "days_to_demo"]],
-            on="key",
+            df[["key_sale", "is_teardown_sale", "demo_date", "days_to_demo"]],
+            on="key_sale",
             how="left",
         )
 
@@ -5393,13 +6601,13 @@ def _process_permits_sales(
             by=["renovation_num", "days_to_reno"], ascending=[False, False]
         )
 
-        df = df.drop_duplicates(subset=["key"], keep="first")
+        df = df.drop_duplicates(subset=["key_sale"], keep="first")
 
-        # Merge the results back onto df_sales
+        # Merge the results back onto df_sales, sale by sale
         df_sales = df_sales.merge(
             df[
                 [
-                    "key",
+                    "key_sale",
                     "is_renovated",
                     "reno_date",
                     "days_to_reno",
@@ -5407,11 +6615,16 @@ def _process_permits_sales(
                     "renovation_txt",
                 ]
             ],
-            on="key",
+            on="key_sale",
             how="left",
         )
 
-        if calc_effective_age:
+        if calc_effective_age and "bldg_year_built" not in df_sales:
+            # The sales record usually carries no building fields: its sales take their
+            # parcel's (the universe's effective year, worked out above) when hydrated.
+            if verbose:
+                print("No bldg_year_built on the sales: their effective year comes from the universe.")
+        elif calc_effective_age:
             # Calculate effective year built based on last major renovation
             if "bldg_effective_year_built" in df_sales:
                 warnings.warn(

@@ -3,8 +3,17 @@ name: Run Pytest
 on:
   push:
     branches: [master]
+    # The CLA bot's signature commits change no code.
+    paths-ignore: ["signatures/**"]
   pull_request:
     branches: [master]
+  # Run by hand from the Actions tab, or by retarget.yml when a pull request is retargeted to master.
+  workflow_dispatch:
+
+# A newer push to a pull request stops the run for the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -13,10 +22,10 @@ jobs:
       matrix:
         python-version: ['3.11', '3.12']
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'                     # speeds up successive runs
@@ -25,7 +34,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install -e .                # editable install of this repo
+          pip install -e ".[dev]"         # editable install of this repo, with the test tools (pytest)
 
       - name: Check dependency conflicts
         run: |

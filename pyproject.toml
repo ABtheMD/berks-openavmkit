@@ -9,8 +9,9 @@ description = "Open-source automated valuation model (AVM) toolkit"
 # links to absolute GitHub URLs so they work on PyPI (which renders the README without repo
 # context). The README file itself stays relative for GitHub and the docs site.
 requires-python = ">=3.11"
-# Dual license (AGPLv3 OR commercial).
-license = { file = "LICENSE-AGPLv3" }
+# Dual license (AGPLv3 OR commercial). LICENSE is the dual-license summary; it
+# points at LICENSE-AGPL for the full AGPL-3.0 text and describes the commercial option.
+license = { file = "LICENSE" }
 authors = [{ name = "Lars A. Doucet", email = "lars.doucet+openavmkit@gmail.com" }]
 dynamic = ["version", "dependencies", "readme"]
 keywords = ["avm", "mass appraisal", "valuation", "gis", "real estate"]
@@ -31,7 +32,18 @@ docs = [
   "mkdocs-material>=9.5",
   "mkdocstrings[python]>=0.25",
 ]
-dev = ["pytest", "ruff"]
+# Optional: imported only when used (openavmkit/utilities/optional.py says how to install each).
+cloud = [  # cloud_sync: Azure, Hugging Face, SFTP
+  "azure-storage-blob==12.30.3",
+  "azure-core~=1.38.1",
+  "huggingface-hub==1.17.0",
+  "paramiko==4.0.0",
+]
+ngboost = ["ngboost==0.5.11"]  # the "ngboost" model
+xgboost = ["xgboost==3.2.0"]  # the "xgboost" model, and the xgboost/ensemble fill-in experiments
+catboost = ["catboost==1.2.8"]  # the "catboost" model
+# The tests cover the optional parts too.
+dev = ["pytest", "ruff", "ipython", "openavmkit[cloud,ngboost,xgboost,catboost]"]
 
 [project.urls]
 Homepage = "https://www.openavmkit.com/"
@@ -55,9 +67,9 @@ openavmkit = [
   "resources/**/*.txt",
 ]
 
-# Ensure both license files land in sdists
+# Ensure the license files land in sdists and wheels
 [tool.setuptools]
-license-files = ["LICENSE-AGPLv3", "LICENSE-COMMERCIAL"]
+license-files = ["LICENSE", "LICENSE-AGPL"]
 include-package-data = true
 
 [tool.setuptools_scm]

@@ -22,11 +22,11 @@ The Center for Land Economics publishes a small public dataset for **Guilford Co
 Before anything else, make sure your install is complete and your virtual environment is **active**. The pipeline notebooks won't run otherwise. If you're new to OpenAVMKit, work through these sections of [Getting Started](getting_started.md) in order:
 
 1. **[Install Python 3.11](getting_started.md#2-install-python)** — OpenAVMKit is tested on 3.11 specifically. Older or newer versions may produce import errors or subtle bugs.
-2. **[Clone the repo](getting_started.md#1-clone-the-repository)** (if installing from Git) or `pip install openavmkit` (if installing from [PyPI](getting_started.md#option-1---install-from-pypi)).
+2. **[Clone the repo](getting_started.md#1-clone-the-repository)** (if installing from Git) or `pip install openavmkit` (if installing from [PyPI](getting_started.md#option-1-install-from-pypi)).
 3. **[Set up a virtual environment](getting_started.md#3-set-up-a-virtual-environment)** with `python -m venv venv` and activate it (`source venv/bin/activate` on macOS/Linux, `venv\Scripts\activate` on Windows). **You must activate the venv every time you open a new terminal** — your prompt should show `(venv)` when it's active.
-4. **[Install dependencies](getting_started.md#4-install-dependencies)** with `pip install -r requirements.txt` and **[install openavmkit itself](getting_started.md#5-install-openavmkit)** with `pip install -e .`.
+4. **[Install dependencies](getting_started.md#4-install-dependencies)** with `pip install -r requirements.txt` and **[install openavmkit itself](getting_started.md#5-install-openavmkit)** with `pip install -e ".[dev]"` (`[dev]` adds `pytest`, needed for step 6).
 5. **[Install Jupyter](getting_started.md#running-jupyter-notebooks)** with `pip install jupyter` if you haven't already — the pipeline runs as Jupyter notebooks.
-6. **[Run the test suite](getting_started.md#running-tests)** with `pytest` to confirm everything imports and the install is healthy.
+6. **[Run the test suite](getting_started.md#running-tests)** with `pytest` to confirm everything imports and the install is healthy. (If `pytest` isn't found, you installed without `[dev]`: run `pip install -e ".[dev]"`.)
 
 Confirm before continuing: your terminal prompt shows `(venv)`, `pytest` passes, and `jupyter notebook` opens a browser tab listing your repo files.
 
@@ -70,7 +70,8 @@ Now run, in order:
 After all four notebooks run cleanly:
 
 - `data/us-nc-guilford/out/` has parquet files for the universe, sales, and predictions
-- `data/us-nc-guilford/out/models/<model_group>/` has per-model output: predictions, `params_<subset>.csv`, `contributions_<subset>.csv` — including an `ensemble/` folder with its own reassembled params/contributions
+- `data/us-nc-guilford/out/models/<model_group>/` has per-model output: predictions, `params_<subset>.csv`, `contributions_<subset>.csv` — including an `ensemble/` folder with its own reassembled params/contributions. Each model folder (and the `ensemble/` folder) also gets the [openratiostudy.com](https://openratiostudy.com) export pair, written alongside its `pred_sales.csv`/`pred_test.csv`.
+- `data/us-nc-guilford/out/models/all_model_groups/` has the combined `universe.csv`/`universe.parquet` (all model groups merged onto the universe), plus a combined [openratiostudy.com](https://openratiostudy.com) export concatenated from each model group's **ensemble**: `open_ratio_study_sales.csv` (study set) and `open_ratio_study_test.csv` (held-out test set). Each open-ratio-study file is one row per sale with `key`, `key_sale`, `prediction`, `sale_price`, `sale_price_time_adj`, `latitude`, `longitude`, the report-location breakdown fields, and `model_group`.
 - `data/us-nc-guilford/out/reports/` has ratio study and equity reports
 - The `examine_sup` output shows non-null fields for every parcel, sales correctly partitioned into model groups
 
@@ -98,7 +99,7 @@ Now the real work. You have an assessor extract for a jurisdiction OpenAVMKit do
 - **Reference shapefiles** for distance/proximity features — CBD polygon, school district boundaries, airport, employment centers, etc. (See [advanced_settings.md § 4.5](advanced_settings.md#45-distance-proximity-enrichment-dataprocessenrichdistances) for what these unlock.)
 - **Time adjustment factors** if your jurisdiction publishes its own — see [advanced_settings.md § 3](advanced_settings.md#3-time-adjustment).
 
-**File formats** — CSV, parquet, shapefile, geopackage. OpenAVMKit reads them all. Parquet is fastest; shapefiles work fine for geometry.
+**File formats** — CSV, parquet, shapefile, geopackage. OpenAVMKit reads them all. Parquet is fastest; shapefiles work fine for geometry. Upper-case extensions (`PARCELS.SHP`) are fine. A shapefile's sidecar files (`.shx`, `.dbf`, `.prj`) must sit next to the `.shp` in `in/`. A GeoPackage with several layers reads its first layer unless the `data.load` entry names one with `"layer": "parcels"`.
 
 **Units — imperial or metric, your choice.** OpenAVMKit fully supports both unit systems. You declare which one applies via `locality.units` in `settings.json` (covered in § B.4 below), and the rest of the pipeline follows. Your raw data can be in either system as long as it's consistent within itself — you just map the appropriate columns to the matching canonical field names (`land_area_sqft` vs. `land_area_sqm`, `bldg_area_finished_sqft` vs. `bldg_area_finished_sqm`, `frontage_ft` vs. `frontage_m`, etc.). If your data is in one system but you want to work in the other, use a `calc` to convert at load time (e.g. `["*", "AREA_ACRES", 43560]` for acres → sqft, or `["*", "AREA_HECTARES", 10000]` for ha → sqm).
 
@@ -336,7 +337,7 @@ Open [`03-model.ipynb`](https://github.com/larsiusprime/openavmkit/blob/master/n
 
 - **Train/test split.** `write_canonical_splits` writes a deterministic 80/20 split so all models in this run train and evaluate on the same data.
 - **Variable selection.** `try_variables` runs a more thorough variable-importance experiment than the inline auto-reduction. Worth using when you have hypotheses about which characteristics matter; skippable when you trust the defaults.
-- **Model training.** Per model group, the configured models train and predict. Default lineup: MRA (linear regression), GWR (geographic weighted regression), XGBoost, LightGBM, CatBoost, plus several baselines. **For the full catalog of available models, how to invoke them, how to run multiple variants of the same engine (e.g. two XGBoost configurations side-by-side), and what settings each accepts, see [Models reference](models_reference.md).**
+- **Model training.** Per model group, the configured models train and predict. Which models run is up to your settings (`modeling.instructions.main.run`, or every model in `modeling.models`); a typical lineup is MRA (linear regression), GWR (geographic weighted regression), LightGBM, XGBoost, CatBoost, plus several baselines. XGBoost and CatBoost are optional extras: if your settings name one that isn't installed, the run stops before training and says what to install (see [Getting Started](getting_started.md#what-each-install-gives-you)). **For the full catalog of available models, how to invoke them, how to run multiple variants of the same engine (e.g. two XGBoost configurations side-by-side), and what settings each accepts, see [Models reference](models_reference.md).**
 - **Per-model output.** Each model produces three artifacts per subset (test/sales/universe):
     - **Predictions** — the central output.
     - **`params_<subset>.csv`** — per-feature parameters (regression coefficients for linear; SHAP-normalized for tree-based). "What is each feature's per-unit effect?" For MRA the file carries two columns — `coefficient` and `error` (the regression standard error) — so you can read both the effect and its uncertainty.
@@ -525,6 +526,8 @@ Strong signal: if **all** your models — including the assessor baseline — sh
 
 If your assessor baseline is sales-chasing, the right comparison is the assessor's metrics on **prior-year sales the assessor hadn't seen yet at the time of valuation**, not the current cycle. Several jurisdictions also publish the prior-cycle assessed value separately — comparing your model to *that* avoids the chase confound.
 
+**Automated check.** The ratio study report runs several of these signals for you in its **"Sales-chasing check"** section (ratio spike at 1.0, the COD-vs-CHD divergence above, and a pre- vs. post-valuation COD gap), comparing the assessor baseline against your own model. Thresholds are configurable under `analysis.ratio_study.sales_chasing` (see [advanced settings](advanced_settings.md)). It reports *likely*/*possible* as a context cue, not a verdict, and is not a substitute for the manual investigation above. Relatedly, openavmkit by default **does not show the assessor on the random pre-valuation holdout** — not because the assessor did anything wrong, but because we can't know the holdout status of values we didn't generate, so it wouldn't be a like-for-like comparison. The assessor is shown on the post-valuation holdout and the full study set; the post-valuation comparison assumes your `valuation_date` is aligned with the roll-close date of the values being compared. If you *are* the assessor and know the holdout status, you can opt back into the holdout comparison via `analysis.ratio_study.assessor_holdout` (see [the basics](the_basics.md#when-you-are-the-assessor)).
+
 ##### Diagnostic flow for outlier investigation
 
 Regardless of whether sales chasing is in play, the actual outliers driving the tails need to be looked at:
@@ -550,6 +553,30 @@ What to fix:
 
 - **Bad data with a clear cause** → tighten `data.process.invalid_sales`, add to `in/invalid_sales.csv`, or fix your `valid_sale` / `vacant_sale` calc in `data.load.sales.calc`.
 - **Genuine luxury / unique** → either split into a model_group or add a high-end indicator variable to your tree-based model's `ind_vars`. **Do not use the assessor's market value (or anything derived from it) as a luxury indicator** — that invites circularity, since the assessor's value is what your ratio study is measured against. Use raw structural features instead: GRADE letter, year built + recent remodel year, premium neighborhood codes, lot size relative to neighbors.
+
+**The same analysis as functions** (`openavmkit.outliers`), for a notebook of your own or an app: they return data rather than print it.
+
+```python
+from openavmkit.outliers import fit_comp_models, find_comps, summarize_conditions, compare_fields, error_patterns, error_clustering
+
+# A model group's comp trees (layered comps: price, price per building area, price per land area), fitted once.
+models = fit_comp_models(df_group_sales, ind_vars, unit="sqft", price_field="sale_price_time_adj")
+
+# One sale's comps: traced down its tree, the sale itself left out, to the deepest split with 5 other sales or more.
+comps = find_comps(models, df_group_sales, subject_row, min_comps=5)
+comps.keys                                # the comps' key_sale
+summarize_conditions(comps.conditions)    # what they share, per field
+comps.says                                # their price per area times the sale's own
+
+# How the sale is unlike the others, field by field (against its comps; where it sits among the group's sales).
+compare_fields(subject_row, df_group_sales, comps.keys, fields)
+
+# What the model's misses have in common: each field, the share of the error that lines up with it, if it beats chance.
+error_patterns(df_group_sales, fields, ratio_field="ratio", outliers=is_outlier)
+error_clustering(df_group_sales, ratio_field="ratio")   # errors alike between neighbours? (Moran's I)
+```
+
+`models.to_dict()` / `CompModels.from_dict()` save and load the trees, so they're fitted once per run.
 - **Genuine but unfittable** → document and accept. Keep an eye on whether the trimmed metrics also show drift — that's when it stops being just-tail noise.
 
 ### B.9 Iterate

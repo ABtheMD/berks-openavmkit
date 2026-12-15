@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - 'v*'   # fire on tag pushes like v0.3.5, v0.3.5rc1
-  create:      # also fire when a tag is created
   workflow_dispatch:
     inputs:
       tag:
@@ -16,22 +15,21 @@ permissions:
 
 jobs:
   build:
-    # Run only for tags named v* across push/create/dispatch
+    # Run only for tags named v* (pushed, or given to a manual run)
     if: >
       (github.event_name == 'push'   && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'create' && github.ref_type == 'tag' && startsWith(github.ref, 'v')) ||
       (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'v'))
     name: Build sdist & wheel
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           # On manual dispatch, check out the requested tag; otherwise use the event ref
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -81,7 +79,6 @@ jobs:
     # Same gating as build
     if: >
       (github.event_name == 'push'   && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'create' && github.ref_type == 'tag' && startsWith(github.ref, 'v')) ||
       (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'v'))
     name: Publish to (Test)PyPI
     needs: build
@@ -129,7 +126,7 @@ jobs:
     needs: publish
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 

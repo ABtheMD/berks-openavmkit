@@ -13,7 +13,6 @@ import json
 import pickle
 
 import numpy as np
-
 import pandas as pd
 import geopandas as gpd
 
@@ -23,6 +22,7 @@ from openavmkit.utilities.assertions import (
     dfs_are_equal,
 )
 from openavmkit.utilities.geometry import ensure_geometries
+from openavmkit.utilities.text import read_text
 from . import to_parquet_safe
 
 def write_cache(
@@ -52,10 +52,10 @@ def write_cache(
     base_path = os.path.dirname(path)
     os.makedirs(base_path, exist_ok=True)
     if filetype == "dict":
-        with open(path, "w") as file:
+        with open(path, "w", encoding="utf-8") as file:
             json.dump(payload, file)
     elif filetype == "str":
-        with open(path, "w") as file:
+        with open(path, "w", encoding="utf-8") as file:
             file.write(payload)
     elif filetype == "pickle":
         with open(path, "wb") as file:
@@ -73,7 +73,7 @@ def write_cache(
         )
 
     signature_path = f"cache/{filename}.signature.{sig_ext}"
-    with open(signature_path, "w") as file:
+    with open(signature_path, "w", encoding="utf-8") as file:
         if sig_ext == "json":
             json.dump(signature, file)
         else:
@@ -99,11 +99,9 @@ def read_cache(filename: str, filetype: str) -> dict | str | object | pd.DataFra
     path = f"cache/{filename}.{extension}"
     if os.path.exists(path):
         if filetype == "dict":
-            with open(path, "r") as file:
-                return json.load(file)
+            return json.loads(read_text(path))
         elif filetype == "str":
-            with open(path, "r") as file:
-                return file.read()
+            return read_text(path)
         elif filetype == "pickle":
             with open(path, "rb") as file:
                 return pickle.load(file)
@@ -157,18 +155,28 @@ def clear_cache(filename: str, filetype: str) -> None:
     """
     ext = _get_extension(filetype)
     path = f"cache/{filename}"
+
+    # write_cached_df stores its fragments under "<filename>.cols" / "<filename>.rows"
+    # (see filename_cols / filename_rows there), which write_cache then lands at
+    # "cache/<filename>.cols.<ext>". The templates here disagreed with that: the
+    # existence checks omitted the dot before the extension ("....colsparquet") so they
+    # never matched, and the .cols removal used a doubled dot. The large column-diff
+    # caches were therefore left on disk by every clear_cache call.
+    for fragment in ("cols", "rows"):
+        frag_path = f"{path}.{fragment}.{ext}"
+        if os.path.exists(frag_path):
+            os.remove(frag_path)
+
+    for sig_path in (
+        f"{path}.signature.json",
+        f"{path}.cols.signature.json",
+        f"{path}.rows.signature.json",
+    ):
+        if os.path.exists(sig_path):
+            os.remove(sig_path)
+
     if os.path.exists(f"{path}.{ext}"):
         os.remove(f"{path}.{ext}")
-    if os.path.exists(f"{path}.cols{ext}"):
-        os.remove(f"{path}..cols.{ext}")
-    if os.path.exists(f"{path}.rows{ext}"):
-        os.remove(f"{path}.rows{ext}")
-    if os.path.exists(f"{path}.signature.json"):
-        os.remove(f"{path}.signature.json")
-    if os.path.exists(f"{path}.cols.signature.json"):
-        os.remove(f"{path}.cols.signature.json")
-    if os.path.exists(f"{path}.rows.signature.json"):
-        os.remove(f"{path}.rows.signature.json")
 
 
 def write_cached_df(
@@ -296,26 +304,31 @@ def write_cached_df(
 
             is_different = False
             if len(col_new) == len(col_orig):
-                na_new = col_new.isna().to_numpy()
-                na_orig = col_orig.isna().to_numpy()
-                na_equal = na_new & na_orig
-                both_present = ~na_new & ~na_orig
-                try:
-                    values_equal = (
-                        np.asarray(col_new.values == col_orig.values).astype(bool)
-                        & both_present
-                    )
-                except (TypeError, ValueError):
-                    values_equal = (
-                        col_new.astype(str).to_numpy() == col_orig.astype(str).to_numpy()
-                    ) & both_present
+                # A position matches if the values compare equal OR both sides are
+                # NA. Requiring BOTH counts to reach len(col) -- as this once did --
+                # is unsatisfiable for any non-empty column, because a NaN position
+                # can never be values-equal and a non-NaN position can never be
+                # na-equal. Every common column was therefore flagged as modified and
+                # rewritten on every save, defeating the incremental diff entirely.
+                n = len(col_new)
+                both_na = (col_new.isna() & col_orig.isna()).to_numpy()
 
-                # A column is unchanged when every row is either equal-and-present or
-                # NA-in-both. (The previous check required BOTH counts to equal the row
-                # count, which is impossible, so every column was flagged modified and
-                # re-cached — and later get_cached_df() swapped those stale copies back
-                # in for any caller whose row count and column names matched.)
-                all_equal = (int(na_equal.sum()) + int(values_equal.sum())) == len(col_new)
+                # Comparing pandas nullable dtypes (Int64 / boolean / string, which
+                # the Overture enrichment produces) yields pd.NA wherever EITHER side
+                # is NA, and pd.NA cannot be coerced to bool. Fill those positions
+                # with False and let `both_na` decide them instead.
+                try:
+                    eq = col_new == col_orig
+                    if isinstance(eq, pd.Series):
+                        eq = eq.fillna(False)
+                    eq = np.asarray(eq, dtype=bool)
+                    if eq.shape != (n,):
+                        eq = np.zeros(n, dtype=bool)
+                except (TypeError, ValueError):
+                    # dtypes that cannot be compared at all -> treat as changed
+                    eq = np.zeros(n, dtype=bool)
+
+                all_equal = bool((eq | both_na).all())
                 if not all_equal:
                     is_different = True
             else:
@@ -485,9 +498,23 @@ def _get_df_signature(df: pd.DataFrame, extra: dict | str = None) -> dict:
             "columns": sorted_columns,
             "model_groups": _get_model_group_signature(df)
         }
+    # Stamp the library version so every derived-enrichment cache self-invalidates when
+    # the library is upgraded (computed outputs can change with the code that made them).
+    # Raw download caches (DEM tiles, Overture footprints) and notebook checkpoints are
+    # intentionally not version-keyed.
+    signature["lib_version"] = _get_lib_version()
     if extra is not None:
         signature["extra"] = extra
     return signature
+
+
+def _get_lib_version() -> str:
+    """Return the installed openavmkit version (best-effort; never raises)."""
+    try:
+        from openavmkit import __version__
+        return str(__version__)
+    except Exception:
+        return "0+unknown"
 
 
 def _match_signature(filename: str, signature: dict | str) -> bool:
@@ -501,12 +528,10 @@ def _match_signature(filename: str, signature: dict | str) -> bool:
     match = False
     if os.path.exists(sig_file):
         if sig_ext == "json":
-            with open(sig_file, "r") as file:
-                cache_signature = json.load(file)
+            cache_signature = json.loads(read_text(sig_file))
             match = dicts_are_equal(signature, cache_signature)
         else:
-            with open(sig_file, "r") as file:
-                cache_signature = file.read()
+            cache_signature = read_text(sig_file)
             match = signature == cache_signature
     return match
 

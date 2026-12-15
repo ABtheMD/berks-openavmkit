@@ -12,24 +12,42 @@ See Also
 openavmkit.modeling : Calls into this module to build params/contribs
     files for tree-based models.
 """
+import os
 import textwrap
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
 import shap
 
-import xgboost as xgb
 import lightgbm as lgb
-import catboost as cb
 import matplotlib.pyplot as plt
 
+from openavmkit.utilities.optional import catboost_module
 from openavmkit.utilities.modeling import (
     XGBoostModel,
     LightGBMModel,
     CatBoostModel,
     NGBoostModel,
+    LayeredCompModel,
     TreeBasedCategoricalData
 )
+
+try:
+    from numba import njit, prange
+    _HAVE_NUMBA = True
+except Exception:  # pragma: no cover - numba is an optional accelerator
+    _HAVE_NUMBA = False
+
+    def njit(*args, **kwargs):
+        def _decorate(fn):
+            return fn
+        # support both @njit and @njit(...)
+        if len(args) == 1 and callable(args[0]) and not kwargs:
+            return args[0]
+        return _decorate
+
+    prange = range
 
 
 _NGBOOST_REQUIRED_ATTRS = ("base_models", "scalings", "col_idxs", "learning_rate", "init_params")
@@ -98,6 +116,22 @@ class _NGBoostShapExplainer:
         return out
 
 
+# The subsets every `get_full_*_shaps` can produce. A ``subsets`` argument of ``None``
+# means "all of them" (the default, and what the single-split pipeline always wants);
+# passing a subset of these skips the SHAP pass for the rest and returns ``None`` in their
+# slot, which `_prepare_shap_dfs` already treats as "nothing to write".
+#
+# NOTE: X_train is required to BUILD the explainer regardless of what is being explained --
+# LightGBM without categoricals uses an interventional explainer backed by a sample of
+# X_train (see `_lightgbm_shap`). Never drop X_train just because "train" isn't wanted.
+_ALL_SHAP_SUBSETS = frozenset({"train", "test", "sales", "universe"})
+
+
+def _wanted_subsets(subsets) -> frozenset:
+    """Normalize a subset whitelist; ``None`` means every subset."""
+    return _ALL_SHAP_SUBSETS if subsets is None else frozenset(subsets)
+
+
 def _ngboost_shap(model: NGBoostModel, param_index: int = 0) -> _NGBoostShapExplainer:
     """Build an exact additive SHAP explainer for one NGBoost distribution parameter."""
     return _NGBoostShapExplainer(model, param_index=param_index)
@@ -111,6 +145,7 @@ def get_full_ngboost_shaps(
     X_univ: pd.DataFrame,
     param_index: int = 0,
     verbose: bool = False,
+    subsets: frozenset | set | None = None,
 ):
     """Compute exact SHAP Explanations for all subsets for one NGBoost distribution parameter.
 
@@ -130,11 +165,655 @@ def get_full_ngboost_shaps(
         which = "loc (mean)" if param_index == 0 else "logscale (uncertainty)"
         print(f"Generating NGBoost SHAPs for {which}...")
 
+    want = _wanted_subsets(subsets)
     return {
-        "train": explain(X_train, "train"),
-        "test": explain(X_test, "test"),
-        "sales": explain(X_sales, "sales"),
-        "universe": explain(X_univ, "universe"),
+        "train": explain(X_train, "train") if "train" in want else None,
+        "test": explain(X_test, "test") if "test" in want else None,
+        "sales": explain(X_sales, "sales") if "sales" in want else None,
+        "universe": explain(X_univ, "universe") if "universe" in want else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# LayeredComp exact tree-SHAP
+# ---------------------------------------------------------------------------
+#
+# A LayeredComp tree is an ordinary binary decision tree, but its prediction is
+# NOT the value at the leaf a row reaches -- it is a ``weight_falloff``-weighted
+# average of the Wilson-trimmed means of every node on the root->terminal path
+# (see ``layeredcompmodel.model.LayeredCompModel._predict_row``). Because that
+# blend is a deterministic function of *which* terminal node a row reaches, we
+# FOLD it into a single value per terminal node. Folding turns each tree into a
+# plain regression tree, to which exact path-dependent tree-SHAP (Lundberg et
+# al. 2019, "Consistent Individualized Feature Attribution for Tree Ensembles",
+# Algorithm 2) applies directly.
+#
+# Two LayeredComp-specific wrinkles are handled natively in the recursion --
+# rather than by translating the tree into SHAP's numeric-threshold-only tree
+# format (which can't express one-vs-rest categorical splits without blowing up
+# the tree, and can't reproduce the early-stop semantics at all):
+#
+#   * Categorical one-vs-rest splits (string equality). The hot/cold child is
+#     chosen by equality; everything else in the recursion is feature-identity
+#     bookkeeping that does not care how the split was decided.
+#   * Early stopping. A NaN at a numeric split -- or a routed-to child that was
+#     never created because its partition was empty -- makes the model stop and
+#     emit the *current* node's folded value (it does not descend to a leaf). We
+#     model this with a synthetic "stop" leaf per node whose cover is the number
+#     of training rows that stopped there (parent.count - sum(child.count)), so
+#     both the prediction and the cover-weighted base value stay exact.
+#
+# The ensemble SHAP is the mean of the per-tree SHAP values, mirroring
+# ``LayeredCompBaggingModel.predict`` (a plain mean over trees), with a
+# correspondingly averaged base value.
+
+
+class _FoldedNode:
+    """One node of a folded LayeredComp tree (see module-level note)."""
+
+    __slots__ = (
+        "feat", "is_numeric", "val", "cover", "value",
+        "children", "n_real", "stop_index",
+    )
+
+    def __init__(self, feat, is_numeric, val, cover, value, children, n_real, stop_index):
+        self.feat = feat            # feature index, or -1 for a leaf / stop leaf
+        self.is_numeric = is_numeric
+        self.val = val              # split threshold (numeric) or category value
+        self.cover = cover          # node_sample_weight = training rows reaching here
+        self.value = value          # folded prediction if a row terminates here
+        self.children = children    # tuple of _FoldedNode; real children first, stop last
+        self.n_real = n_real        # number of *real* (non-stop) children
+        self.stop_index = stop_index  # index of the stop child in ``children``, or None
+
+    @property
+    def is_leaf(self) -> bool:
+        return self.feat < 0
+
+
+def _fold_path_value(path_means: list, falloff: float) -> float:
+    """Collapse a root->node path of Wilson means into the model's predicted value.
+
+    Replicates ``LayeredCompModel._predict_row``'s weighting exactly: for a path
+    of ``n`` nodes, node ``i`` (root=0, leaf=n-1) gets weight ``(1 - x)**falloff``
+    with ``x = (n - 1 - i) / (n - 1)``, then the weighted mean is normalized.
+    """
+    n = len(path_means)
+    if n == 1:
+        return float(path_means[0])
+    weighted_sum = 0.0
+    total_w = 0.0
+    for i, m in enumerate(path_means):
+        x = (n - 1 - i) / (n - 1)
+        w = (1.0 - x) ** falloff
+        weighted_sum += m * w
+        total_w += w
+    return float(weighted_sum / total_w)
+
+
+def _expected_value(node: _FoldedNode) -> float:
+    """Cover-weighted mean of folded leaf values below ``node`` (E[f] at root)."""
+    if node.is_leaf or node.cover <= 0:
+        return node.value
+    acc = 0.0
+    for child in node.children:
+        acc += (child.cover / node.cover) * _expected_value(child)
+    return acc
+
+
+class _LayeredCompShapExplainer:
+    """Exact path-dependent tree-SHAP for a LayeredComp bagging ensemble.
+
+    Accepts either an :class:`openavmkit.utilities.modeling.LayeredCompModel`
+    wrapper or a raw ``LayeredCompBaggingModel``. ``shap_values(X)`` returns an
+    ``(n_rows, n_features)`` array; ``base_value + row.sum()`` reconstructs
+    ``model.predict(X)`` exactly (up to floating point).
+    """
+
+    def __init__(self, model):
+        bag = getattr(model, "model", model)
+        self.feature_names = list(bag.feature_names_in_)
+        self.n_features = len(self.feature_names)
+        self._feat_index = {f: i for i, f in enumerate(self.feature_names)}
+        self.trees = []
+        tree_bases = []
+        for est in bag.estimators_:
+            root = self._fold(est.tree_, float(est.weight_falloff), [])
+            self.trees.append(root)
+            tree_bases.append(_expected_value(root))
+        self.expected_value = float(np.mean(tree_bases)) if tree_bases else 0.0
+
+        # Per-feature numeric/categorical flag + a string-keyed code table for
+        # categorical splits, so the numba kernel can do integer equality
+        # instead of Python string compares. Built from the tree split values.
+        self._feat_numeric = np.ones(self.n_features, dtype=np.bool_)
+        self._cat_codes = {}  # feat_index -> {string key: int code}
+        for root in self.trees:
+            self._scan_feature_types(root)
+
+        # Flatten each folded tree into numpy arrays for the JIT kernel.
+        self._flat = [self._flatten(root) for root in self.trees]
+        max_depth = max((ft.max_depth for ft in self._flat), default=0)
+        self._maxpath = max_depth + 2     # path length bound (incl. sentinel)
+        self._maxlevels = max_depth + 2   # recursion-depth bound
+
+    def _scan_feature_types(self, node: _FoldedNode) -> None:
+        # Features default to numeric; any categorical split flips the flag and
+        # registers its split value in the per-feature code table.
+        if node.is_leaf:
+            return
+        if not node.is_numeric:
+            f = node.feat
+            self._feat_numeric[f] = False
+            codes = self._cat_codes.setdefault(f, {})
+            key = _cat_key(node.val)
+            if key not in codes:
+                codes[key] = len(codes)
+        for c in node.children:
+            self._scan_feature_types(c)
+
+    def _flatten(self, root: _FoldedNode) -> "_FlatTree":
+        return _flatten_folded_tree(root, self._cat_codes)
+
+    def _fold(self, node, falloff: float, path_means: list) -> _FoldedNode:
+        pm = path_means + [float(node.wilson_mean)]
+        folded = _fold_path_value(pm, falloff)
+        children = node.children if node.children else []
+
+        if not children or node.filter_col is None:
+            return _FoldedNode(
+                feat=-1, is_numeric=False, val=None, cover=float(node.count),
+                value=folded, children=(), n_real=0, stop_index=None,
+            )
+
+        kids = [self._fold(ch, falloff, pm) for ch in children]
+        n_real = len(kids)
+        sum_cov = sum(k.cover for k in kids)
+        stop_cov = float(node.count) - sum_cov
+
+        # A row can land on the stop leaf when a numeric split sees a NaN, or
+        # when it routes to a child that does not exist (empty partition). Create
+        # one whenever that is reachable; cover may be 0 (it then contributes
+        # nothing to the base value, but still gives such a row a value to read).
+        is_numeric = bool(node.is_numeric)
+        need_stop = stop_cov > 1e-9 or is_numeric or n_real < 2
+        stop_index = None
+        if need_stop:
+            kids.append(_FoldedNode(
+                feat=-1, is_numeric=False, val=None, cover=max(stop_cov, 0.0),
+                value=folded, children=(), n_real=0, stop_index=None,
+            ))
+            stop_index = len(kids) - 1
+
+        return _FoldedNode(
+            feat=self._feat_index[node.filter_col],
+            is_numeric=is_numeric,
+            val=node.filter_val,
+            cover=float(node.count),
+            value=folded,
+            children=tuple(kids),
+            n_real=n_real,
+            stop_index=stop_index,
+        )
+
+    def _hot_index(self, node: _FoldedNode, xvals) -> int:
+        """Which child the instance routes to -- mirrors ``_predict_row`` exactly."""
+        rv = xvals[node.feat]
+        if node.is_numeric:
+            if pd.isna(rv):
+                return node.stop_index
+            rvn = pd.to_numeric(rv, errors="coerce")
+            valn = pd.to_numeric(node.val, errors="coerce")
+            if pd.isna(rvn) or pd.isna(valn):
+                return node.stop_index
+            if rvn <= valn:
+                return 0
+            return 1 if node.n_real >= 2 else node.stop_index
+        # categorical one-vs-rest
+        rs = "NaN" if pd.isna(rv) else str(rv)
+        if rs == str(node.val):
+            return 0
+        return 1 if node.n_real >= 2 else node.stop_index
+
+    def _encode(self, X: pd.DataFrame):
+        """Encode X into the numeric + integer-code matrices the kernel needs.
+
+        ``Xnum`` holds numeric feature values (NaN where missing); ``Xcode``
+        holds integer codes for categorical features (matching the per-feature
+        code table, -1 for any value not seen as a split). Mirrors ``_hot_index``
+        exactly: numeric NaN -> stop, categorical string equality -> code match.
+        """
+        n = len(X)
+        Xnum = np.full((n, self.n_features), np.nan, dtype=np.float64)
+        Xcode = np.full((n, self.n_features), -1, dtype=np.int64)
+        for j, name in enumerate(self.feature_names):
+            col = X[name] if name in X.columns else None
+            if self._feat_numeric[j]:
+                if col is not None:
+                    Xnum[:, j] = pd.to_numeric(col, errors="coerce").to_numpy(dtype=np.float64)
+            else:
+                if col is not None:
+                    codes = self._cat_codes.get(j, {})
+                    keys = [_cat_key(v) for v in col.to_numpy(dtype=object)]
+                    Xcode[:, j] = [codes.get(k, -1) for k in keys]
+        return Xnum, Xcode
+
+    def shap_values(self, X: pd.DataFrame) -> np.ndarray:
+        n = len(X)
+        n_trees = len(self.trees) or 1
+
+        if _HAVE_NUMBA and n > 0:
+            Xnum, Xcode = self._encode(X)
+            out = np.zeros((n, self.n_features), dtype=np.float64)
+
+            def _run_range(s, e):
+                # All trees for a disjoint row range -> threads never write the
+                # same out[r], so accumulation across trees stays race-free.
+                for ft in self._flat:
+                    _kernel(
+                        Xnum, Xcode, ft.feat, ft.is_numeric, ft.val_num,
+                        ft.val_code, ft.children, ft.n_real, ft.stop_pos,
+                        ft.cover, ft.value, self._maxpath, self._maxlevels,
+                        out, s, e,
+                    )
+
+            n_workers = min((os.cpu_count() or 1), 8)
+            if n_workers <= 1 or n < 256:
+                _run_range(0, n)
+            else:
+                # @njit releases the GIL, so Python threads run the kernel in
+                # true parallel over disjoint row ranges.
+                bounds = np.linspace(0, n, n_workers + 1).astype(int)
+                with ThreadPoolExecutor(max_workers=n_workers) as ex:
+                    list(ex.map(lambda b: _run_range(int(b[0]), int(b[1])),
+                                zip(bounds[:-1], bounds[1:])))
+            out /= n_trees
+            return out
+
+        # Pure-Python fallback (no numba available). Dedup identical rows since
+        # SHAP depends only on the feature vector.
+        out = np.zeros((n, self.n_features), dtype=np.float64)
+        xarr = np.empty((n, self.n_features), dtype=object)
+        for j, f in enumerate(self.feature_names):
+            xarr[:, j] = X[f].to_numpy(dtype=object) if f in X.columns else np.nan
+        sig_to_rows: dict = {}
+        for r in range(n):
+            sig_to_rows.setdefault(tuple(xarr[r]), []).append(r)
+        for sig, rows in sig_to_rows.items():
+            xvals = list(sig)
+            phi = np.zeros(self.n_features, dtype=np.float64)
+            for root in self.trees:
+                _tree_shap(root, xvals, phi, self._hot_index)
+            phi /= n_trees
+            out[rows] = phi
+        return out
+
+
+def _tree_shap(root: _FoldedNode, xvals, phi: np.ndarray, hot_index) -> None:
+    """Accumulate path-dependent SHAP for one folded tree into ``phi`` in place.
+
+    Direct port of Lundberg et al. (2019) Algorithm 2 (EXTEND/UNWIND on the
+    "unique path"), generalized so a node may have more than two children (the
+    real children plus the synthetic stop leaf). The first path element is a
+    sentinel at index 0 and is skipped when attributing.
+    """
+
+    def extend(d, z, o, w, pz, po, pi):
+        d = d + [pi]; z = z + [pz]; o = o + [po]; w = w + [0.0]
+        l = len(d) - 1
+        w[l] = 1.0 if l == 0 else 0.0
+        for i in range(l - 1, -1, -1):
+            w[i + 1] += po * w[i] * (i + 1) / (l + 1)
+            w[i] = pz * w[i] * (l - i) / (l + 1)
+        return d, z, o, w
+
+    def unwind(d, z, o, w, idx):
+        l = len(d) - 1
+        oi, zi = o[idx], z[idx]
+        w = list(w)
+        n = w[l]
+        for j in range(l - 1, -1, -1):
+            if oi != 0:
+                t = w[j]
+                w[j] = n * (l + 1) / ((j + 1) * oi)
+                n = t - w[j] * zi * (l - j) / (l + 1)
+            elif zi != 0:
+                w[j] = w[j] * (l + 1) / (zi * (l - j))
+            else:
+                # Degenerate z=0,o=0 element (cold zero-cover); contributes no
+                # weight. Cold zero-cover branches are skipped before they reach
+                # the path, so this is only a defensive guard.
+                w[j] = 0.0
+        d = d[:idx] + d[idx + 1:]
+        z = z[:idx] + z[idx + 1:]
+        o = o[:idx] + o[idx + 1:]
+        return d, z, o, w[:l]
+
+    def recurse(node, d, z, o, w, pz, po, pi):
+        d, z, o, w = extend(d, z, o, w, pz, po, pi)
+        if node.is_leaf:
+            v = node.value
+            for i in range(1, len(d)):
+                _, _, _, w2 = unwind(d, z, o, w, i)
+                phi[d[i]] += sum(w2) * (o[i] - z[i]) * v
+            return
+        hot = hot_index(node, xvals)
+        # If this feature is already on the path, splice it out and carry its
+        # incoming fractions forward (handles a feature reused down the tree).
+        iz = io = 1.0
+        k = None
+        for idx in range(1, len(d)):
+            if d[idx] == node.feat:
+                k = idx
+                break
+        if k is not None:
+            iz, io = z[k], o[k]
+            d, z, o, w = unwind(d, z, o, w, k)
+        cov = node.cover
+        for c, child in enumerate(node.children):
+            # A zero-cover branch carries no training mass, so it contributes
+            # nothing when its feature is marginalized out (cold). Skipping it
+            # also keeps the path free of degenerate z=0,o=0 elements that would
+            # divide-by-zero in UNWIND. The synthetic stop leaf is cover-0
+            # whenever no training row stopped there (the norm once NaNs are
+            # filled); it still gets visited when it is the *hot* child (a NaN
+            # row routing to it), where o>0 keeps UNWIND well defined.
+            if c != hot and child.cover == 0:
+                continue
+            cz = iz * (child.cover / cov) if cov > 0 else 0.0
+            cp = io if c == hot else 0.0
+            recurse(child, d, z, o, w, cz, cp, node.feat)
+
+    recurse(root, [], [], [], [], 1.0, 1.0, -1)
+
+
+# ---------------------------------------------------------------------------
+# numba-accelerated path
+# ---------------------------------------------------------------------------
+#
+# Identical math to ``_tree_shap`` above, but the folded tree is flattened into
+# numpy arrays and the recursion is JIT-compiled, with rows run in parallel.
+# Categorical string equality is pre-encoded to integer-code equality so the
+# kernel stays purely numeric. Validated bit-for-bit against the pure-Python
+# path and the brute-force Shapley oracle (see tests/test_lcomp_shap.py).
+
+
+def _cat_key(v) -> str:
+    """Canonical string key for a categorical value (mirrors ``_hot_index``)."""
+    return "NaN" if pd.isna(v) else str(v)
+
+
+class _FlatTree:
+    """Folded tree as parallel numpy arrays (node 0 = root)."""
+
+    __slots__ = (
+        "feat", "is_numeric", "val_num", "val_code", "children",
+        "n_real", "stop_pos", "cover", "value", "max_depth",
+    )
+
+    def __init__(self, feat, is_numeric, val_num, val_code, children,
+                 n_real, stop_pos, cover, value, max_depth):
+        self.feat = feat
+        self.is_numeric = is_numeric
+        self.val_num = val_num
+        self.val_code = val_code
+        self.children = children
+        self.n_real = n_real
+        self.stop_pos = stop_pos
+        self.cover = cover
+        self.value = value
+        self.max_depth = max_depth
+
+
+def _flatten_folded_tree(root: _FoldedNode, cat_codes: dict) -> _FlatTree:
+    """DFS-flatten a folded tree into the arrays the JIT kernel consumes."""
+    nodes = []          # _FoldedNode in id order
+    order_index = {}    # id(node) -> flat index
+
+    stack = [root]
+    while stack:
+        nd = stack.pop()
+        order_index[id(nd)] = len(nodes)
+        nodes.append(nd)
+        for c in nd.children:
+            stack.append(c)
+
+    n = len(nodes)
+    feat = np.full(n, -1, dtype=np.int64)
+    is_numeric = np.zeros(n, dtype=np.bool_)
+    val_num = np.full(n, np.nan, dtype=np.float64)
+    val_code = np.full(n, -2, dtype=np.int64)
+    children = np.full((n, 3), -1, dtype=np.int64)
+    n_real = np.zeros(n, dtype=np.int64)
+    stop_pos = np.full(n, -1, dtype=np.int64)
+    cover = np.zeros(n, dtype=np.float64)
+    value = np.zeros(n, dtype=np.float64)
+
+    for idx, nd in enumerate(nodes):
+        cover[idx] = nd.cover
+        value[idx] = nd.value
+        if nd.is_leaf:
+            continue
+        feat[idx] = nd.feat
+        is_numeric[idx] = nd.is_numeric
+        n_real[idx] = nd.n_real
+        if nd.stop_index is not None:
+            stop_pos[idx] = nd.stop_index
+        if nd.is_numeric:
+            try:
+                val_num[idx] = float(nd.val)
+            except (TypeError, ValueError):
+                val_num[idx] = np.nan
+        else:
+            val_code[idx] = cat_codes.get(nd.feat, {}).get(_cat_key(nd.val), -2)
+        for c, child in enumerate(nd.children):
+            children[idx, c] = order_index[id(child)]
+
+    # max recursion depth (root depth 0)
+    max_depth = 0
+    stack = [(root, 0)]
+    while stack:
+        nd, d = stack.pop()
+        if d > max_depth:
+            max_depth = d
+        for c in nd.children:
+            stack.append((c, d + 1))
+
+    return _FlatTree(feat, is_numeric, val_num, val_code, children,
+                     n_real, stop_pos, cover, value, max_depth)
+
+
+@njit(cache=True, nogil=True)
+def _k_unwound_sum(i, m, w, o, z):
+    """Sum of path weights with element ``i`` removed (no allocation)."""
+    l = m - 1
+    oi = o[i]
+    zi = z[i]
+    n = w[l]
+    total = 0.0
+    if oi != 0.0:
+        for j in range(l - 1, -1, -1):
+            wj = n * (l + 1) / ((j + 1) * oi)
+            total += wj
+            n = w[j] - wj * zi * (l - j) / (l + 1)
+    elif zi != 0.0:
+        for j in range(l - 1, -1, -1):
+            total += w[j] * (l + 1) / (zi * (l - j))
+    return total
+
+
+@njit(cache=True, nogil=True)
+def _k_unwind_compact(d, z, o, w, m, k):
+    """Remove element ``k`` from the path in place; return the new length."""
+    l = m - 1
+    oi = o[k]
+    zi = z[k]
+    n = w[l]
+    for j in range(l - 1, -1, -1):
+        if oi != 0.0:
+            t = w[j]
+            w[j] = n * (l + 1) / ((j + 1) * oi)
+            n = t - w[j] * zi * (l - j) / (l + 1)
+        elif zi != 0.0:
+            w[j] = w[j] * (l + 1) / (zi * (l - j))
+        else:
+            w[j] = 0.0
+    for j in range(k, l):
+        d[j] = d[j + 1]
+        z[j] = z[j + 1]
+        o[j] = o[j + 1]
+    return l
+
+
+@njit(nogil=True)
+def _k_recurse(nd, feat, is_numeric, val_num, val_code, children, n_real,
+               stop_pos, cover, value, xnum, xcode, D, Z, O, W, lvl, plen,
+               pz, po, pi, phi):
+    # Work in this level's preallocated path row (no per-node allocation). The
+    # parent's path lives one level up; copy its active prefix down, then EXTEND.
+    d = D[lvl]
+    z = Z[lvl]
+    o = O[lvl]
+    w = W[lvl]
+    if lvl > 0:
+        pd_ = D[lvl - 1]
+        pz_ = Z[lvl - 1]
+        po_ = O[lvl - 1]
+        pw_ = W[lvl - 1]
+        for i in range(plen):
+            d[i] = pd_[i]
+            z[i] = pz_[i]
+            o[i] = po_[i]
+            w[i] = pw_[i]
+    d[plen] = pi
+    z[plen] = pz
+    o[plen] = po
+    w[plen] = 1.0 if plen == 0 else 0.0
+    l = plen
+    for i in range(l - 1, -1, -1):
+        w[i + 1] += po * w[i] * (i + 1) / (l + 1)
+        w[i] = pz * w[i] * (l - i) / (l + 1)
+    m = plen + 1
+
+    if feat[nd] < 0:  # leaf
+        v = value[nd]
+        for i in range(1, m):
+            s = _k_unwound_sum(i, m, w, o, z)
+            phi[d[i]] += s * (o[i] - z[i]) * v
+        return
+
+    f = feat[nd]
+    if is_numeric[nd]:
+        xv = xnum[f]
+        if np.isnan(xv):
+            hp = stop_pos[nd]
+        elif xv <= val_num[nd]:
+            hp = 0
+        else:
+            hp = 1 if n_real[nd] >= 2 else stop_pos[nd]
+    else:
+        if xcode[f] == val_code[nd]:
+            hp = 0
+        else:
+            hp = 1 if n_real[nd] >= 2 else stop_pos[nd]
+
+    # Splice out this feature if it is already on the path.
+    iz = 1.0
+    io = 1.0
+    k = -1
+    for i in range(1, m):
+        if d[i] == f:
+            k = i
+            break
+    if k >= 0:
+        iz = z[k]
+        io = o[k]
+        m = _k_unwind_compact(d, z, o, w, m, k)
+
+    cov = cover[nd]
+    nc = n_real[nd]
+    if stop_pos[nd] >= 0:
+        nc += 1
+    for c in range(nc):
+        childid = children[nd, c]
+        if childid < 0:
+            continue
+        chcov = cover[childid]
+        if c != hp and chcov == 0.0:
+            continue
+        cz = iz * (chcov / cov) if cov > 0.0 else 0.0
+        cp = io if c == hp else 0.0
+        _k_recurse(childid, feat, is_numeric, val_num, val_code, children,
+                   n_real, stop_pos, cover, value, xnum, xcode,
+                   D, Z, O, W, lvl + 1, m, cz, cp, f, phi)
+
+
+@njit(nogil=True)
+def _kernel(Xnum, Xcode, feat, is_numeric, val_num, val_code, children,
+            n_real, stop_pos, cover, value, maxpath, maxlevels, out,
+            row_start, row_end):
+    # Sequential over [row_start, row_end). Recursion can't run under numba's
+    # prange (LLVM symbol error), so parallelism is added one level up by
+    # threading over row ranges -- safe because nogil=True releases the GIL.
+    # One depth-indexed path buffer, reused across every row in this range.
+    D = np.empty((maxlevels, maxpath), dtype=np.int64)
+    Z = np.empty((maxlevels, maxpath), dtype=np.float64)
+    O = np.empty((maxlevels, maxpath), dtype=np.float64)
+    W = np.empty((maxlevels, maxpath), dtype=np.float64)
+    for r in range(row_start, row_end):
+        _k_recurse(0, feat, is_numeric, val_num, val_code, children, n_real,
+                   stop_pos, cover, value, Xnum[r], Xcode[r],
+                   D, Z, O, W, 0, 0, 1.0, 1.0, -1, out[r])
+
+
+def _layeredcomp_shap(model) -> _LayeredCompShapExplainer:
+    """Build an exact path-dependent SHAP explainer for a LayeredComp model."""
+    return _LayeredCompShapExplainer(model)
+
+
+def _to_numeric_data(X: pd.DataFrame, feature_names: list) -> np.ndarray:
+    """Numeric matrix aligned to ``feature_names`` for SHAP plotting (categories -> codes)."""
+    n = len(X)
+    arr = np.full((n, len(feature_names)), np.nan, dtype=np.float64)
+    for j, f in enumerate(feature_names):
+        if f not in X.columns:
+            continue
+        col = X[f]
+        if pd.api.types.is_numeric_dtype(col):
+            arr[:, j] = pd.to_numeric(col, errors="coerce").to_numpy(dtype=np.float64)
+        else:
+            arr[:, j] = pd.factorize(col)[0].astype(np.float64)
+    return arr
+
+
+def get_full_layeredcomp_shaps(
+    model: LayeredCompModel,
+    X_train: pd.DataFrame,
+    X_test: pd.DataFrame,
+    X_sales: pd.DataFrame,
+    X_univ: pd.DataFrame,
+    verbose: bool = False,
+    subsets: frozenset | set | None = None,
+):
+    """Compute exact SHAP Explanations for all subsets of a LayeredComp model.
+
+    Mirrors :func:`get_full_model_shaps` / :func:`get_full_ngboost_shaps` for the
+    LayeredComp engine's folded-tree decomposition.
+    """
+    explainer = _layeredcomp_shap(model)
+
+    def explain(X, label):
+        return _shap_explain("layeredcomp", explainer, X, verbose=verbose, label=label)
+
+    if verbose:
+        print("Generating LayeredComp SHAPs...")
+
+    want = _wanted_subsets(subsets)
+    return {
+        "train": explain(X_train, "train") if "train" in want else None,
+        "test": explain(X_test, "test") if "test" in want else None,
+        "sales": explain(X_sales, "sales") if "sales" in want else None,
+        "universe": explain(X_univ, "universe") if "universe" in want else None,
     }
 
 
@@ -144,7 +823,8 @@ def get_full_model_shaps(
     X_test: pd.DataFrame,
     X_sales: pd.DataFrame,
     X_univ: pd.DataFrame,
-    verbose: bool = False
+    verbose: bool = False,
+    subsets: frozenset | set | None = None,
 ):
     """
     Calculates shaps for all subsets (test, train, sales, universe) of one model run
@@ -163,11 +843,16 @@ def get_full_model_shaps(
         2D array of independent variables' values from the universe set
     verbose: bool
         Whether to print verbose information. Defaults to False.
-    
+    subsets: frozenset | set | None
+        Which subsets to actually explain. ``None`` (default) explains all four. Any subset
+        left out gets ``None`` in its slot instead of an Explanation, and its SHAP pass is
+        skipped entirely. X_train is still required either way: it backs the explainer.
+
     Returns
     -------
     dict
-        A dict containing shap.Explanation objects keyed to "train", "test", "sales", and "universe"
+        A dict containing shap.Explanation objects (or None) keyed to "train", "test",
+        "sales", and "universe"
 
     """
 
@@ -175,7 +860,15 @@ def get_full_model_shaps(
     # TreeExplainer; delegate to its dedicated path (param_index=0 -> mean).
     if isinstance(model, NGBoostModel):
         return get_full_ngboost_shaps(
-            model, X_train, X_test, X_sales, X_univ, param_index=0, verbose=verbose
+            model, X_train, X_test, X_sales, X_univ, param_index=0, verbose=verbose,
+            subsets=subsets,
+        )
+
+    # LayeredComp folds its path-weighted prediction into per-leaf values and
+    # gets exact path-dependent tree-SHAP via its own hand-rolled explainer.
+    if isinstance(model, LayeredCompModel):
+        return get_full_layeredcomp_shaps(
+            model, X_train, X_test, X_sales, X_univ, verbose=verbose, subsets=subsets
         )
 
     tree_explainer: shap.TreeExplainer
@@ -200,10 +893,20 @@ def get_full_model_shaps(
     if verbose:
         print(f"Generating SHAPs...")
     
-    shap_sales = _shap_explain(model_type, tree_explainer, X_sales, cat_data=cat_data, approximate=approximate, verbose=verbose, label="sales")
-    shap_train = _shap_explain(model_type, tree_explainer, X_train, cat_data=cat_data, approximate=approximate, verbose=verbose, label="train")
-    shap_test  = _shap_explain(model_type, tree_explainer, X_test,  cat_data=cat_data, approximate=approximate, verbose=verbose, label="test")
-    shap_univ  = _shap_explain(model_type, tree_explainer, X_univ,  cat_data=cat_data, approximate=approximate, verbose=verbose, label="universe")
+    want = _wanted_subsets(subsets)
+
+    def _maybe(name, X):
+        if name not in want:
+            return None
+        return _shap_explain(
+            model_type, tree_explainer, X, cat_data=cat_data,
+            approximate=approximate, verbose=verbose, label=name,
+        )
+
+    shap_sales = _maybe("sales", X_sales)
+    shap_train = _maybe("train", X_train)
+    shap_test  = _maybe("test", X_test)
+    shap_univ  = _maybe("universe", X_univ)
 
     return {
         "train": shap_train,
@@ -373,6 +1076,90 @@ def make_shap_table(
     return df
 
 
+# Bookkeeping columns that are never SHAP feature contributions.
+# "oof_fold" tags which cross-validation fold's model produced a row in a stitched
+# out-of-fold contributions file (-1 = the Phase-2 refit); see
+# `model_runner._stitch_oof_contributions`. It MUST be listed here, or readers will treat
+# the fold index as a feature contribution and weight it into their sums.
+_CONTRIB_NON_FEATURE_COLS = frozenset(
+    {"key", "key_sale", "base_value", "intercept", "contribution_sum",
+     "prediction", "log_prediction", "check_delta", "oof_fold"}
+)
+
+
+def explanation_from_contributions(
+    df_contrib: pd.DataFrame,
+    df_features: pd.DataFrame,
+    key_col: str = "key_sale",
+) -> shap.Explanation:
+    """Rebuild a plottable ``shap.Explanation`` from a ``contributions_*`` table.
+
+    This is the inverse of :func:`make_shap_table`. It is used for models whose
+    SHAP values exist only as on-disk contributions (e.g. the ensemble, whose
+    contributions are assembled as a weighted combination of its members rather
+    than computed from a live estimator), so there is no explainer to re-run.
+
+    Parameters
+    ----------
+    df_contrib : pd.DataFrame
+        A contributions table: a ``base_value`` (or ``intercept``) column, one
+        column per feature, and bookkeeping columns (``key``, ``key_sale``,
+        ``contribution_sum``, ``prediction``, ``check_delta``) which are dropped.
+    df_features : pd.DataFrame
+        Raw feature values for the same rows, used as the beeswarm ``data`` matrix
+        (it colors points by feature magnitude). Aligned to ``df_contrib`` by
+        ``key_col`` and reindexed to the feature columns; missing or non-numeric
+        features become NaN (rendered gray by the beeswarm).
+    key_col : str
+        The column shared by both frames used to align rows. Defaults to
+        ``"key_sale"``.
+
+    Returns
+    -------
+    shap.Explanation
+        With ``values`` (n, m), ``base_values`` (n,), ``data`` (n, m) and
+        ``feature_names`` of length m.
+    """
+    base_col = (
+        "base_value" if "base_value" in df_contrib.columns
+        else ("intercept" if "intercept" in df_contrib.columns else None)
+    )
+    feature_names = [
+        c for c in df_contrib.columns if c not in _CONTRIB_NON_FEATURE_COLS
+    ]
+
+    values = df_contrib[feature_names].apply(
+        pd.to_numeric, errors="coerce"
+    ).to_numpy(dtype=float)
+
+    if base_col is not None:
+        base_values = pd.to_numeric(
+            df_contrib[base_col], errors="coerce"
+        ).to_numpy(dtype=float)
+    else:
+        base_values = np.zeros(len(df_contrib), dtype=float)
+
+    # Align raw feature values to the contribution rows for the `data` matrix.
+    if key_col in df_contrib.columns and key_col in df_features.columns:
+        feats = df_features.copy()
+        feats[key_col] = feats[key_col].astype(str)
+        feats = feats[~feats[key_col].duplicated()].set_index(key_col)
+        keys = df_contrib[key_col].astype(str)
+        data = feats.reindex(keys).reindex(columns=feature_names)
+    else:
+        # No shared key: fall back to positional alignment.
+        data = df_features.reindex(columns=feature_names)
+
+    data = data.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+
+    return shap.Explanation(
+        values=values,
+        base_values=base_values,
+        data=data,
+        feature_names=feature_names,
+    )
+
+
 def _calc_shap(
     model, X_train: pd.DataFrame, X_to_explain: pd.DataFrame, background_size: int = 100
 ) -> shap.Explanation:
@@ -383,12 +1170,19 @@ def _calc_shap(
         return _shap_explain(
             "ngboost", _ngboost_shap(model, 0), X_to_explain, cat_data=model.cat_data
         )
+    if isinstance(model, LayeredCompModel):
+        return _shap_explain("layeredcomp", _layeredcomp_shap(model), X_to_explain)
     if isinstance(model, XGBoostModel):
         explainer = _xgboost_shap(model, X_train, background_size=background_size)
     elif isinstance(model, LightGBMModel):
         explainer = _lightgbm_shap(model, X_train, background_size=background_size)
     elif isinstance(model, CatBoostModel):
+        # Use CatBoost's native (Approximate) SHAP via _shap_explain, the same path the
+        # contribution files use. Calling the shap.TreeExplainer directly runs shap's generic
+        # tree algorithm instead, which on deep trees is ~100x slower (a Depthwise depth-10
+        # model on 20k rows: ~25 min vs ~16 s).
         explainer = _catboost_shap(model, X_train, background_size=background_size)
+        return _shap_explain("catboost", explainer, X_to_explain, cat_data=model.cat_data)
     else:
         explainer = shap.Explainer(model, X_train)
     explanation = explainer(X_to_explain)
@@ -572,6 +1366,18 @@ def _shap_explain(
     if (X_to_explain is None) or len(X_to_explain) == 0:
         return None
 
+    # --- LayeredComp folded-tree exact path-dependent SHAP -----------------
+    if model_type == "layeredcomp":
+        explainer = te  # a _LayeredCompShapExplainer
+        values = explainer.shap_values(X_to_explain)
+        data = _to_numeric_data(X_to_explain, explainer.feature_names)
+        return shap.Explanation(
+            values=values,
+            base_values=np.full(len(X_to_explain), explainer.expected_value, dtype=np.float64),
+            data=data,
+            feature_names=list(explainer.feature_names),
+        )
+
     # --- NGBoost exact additive decomposition ------------------------------
     if model_type == "ngboost":
         # NGBoost's base learners are numeric-only; encode via the same numeric
@@ -596,6 +1402,7 @@ def _shap_explain(
         except AttributeError:
             cat_idx = None
 
+        cb = catboost_module()  # the optional "catboost" extra; a CatBoost model means it's installed
         pool = cb.Pool(
             X_to_explain,
             cat_features=cat_idx if cat_idx else None,

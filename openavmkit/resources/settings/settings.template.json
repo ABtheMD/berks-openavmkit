@@ -11,7 +11,58 @@
 				]
 			},
 			"reconcile": {},
-			"enrich": {},
+			"enrich": {
+				"__census": {
+					"__doc": "Optional ACS Census enrichment. Spatially joins American Community Survey block-group data (median_income, median_g_rent, median_c_rent, total_population) onto every parcel. Requires a US Census API key (see README) and a 5-digit state+county FIPS code.",
+					"__doc_stamp_regions": "By default (stamp_regions: true) also stamps census_tract (11-digit GEOID) and census_block_group (12-digit GEOID) location columns derived from the block-group GEOID. These auto-classify as categorical locations (already in field_classification + data_dictionary) and can be used by spatial_lag, area_stats, ratio-study breakdowns, and equity studies. Set stamp_regions: false to skip. Existing census_tract/census_block_group columns are never overwritten.",
+					"__doc_tract_fallback": "The ACS withholds a block group's figure where too few households of the kind live there to estimate it (median rent in an owner-occupied suburb, most often), and writes a large negative code instead; every such code is read as missing. With tract_fallback: true, a block group with no figure takes its census tract's (one more Census API call). Default false.",
+					"__doc_nearest_m": "A parcel whose centroid falls in no block group (a gap or sliver between their shapes, or just past the county's edge) is left without census figures. With nearest_m (meters), it takes the nearest block group within that distance. Default 0: left without.",
+					"__example": {
+						"enabled": true,
+						"fips": "51730",
+						"year": 2022,
+						"stamp_regions": true,
+						"tract_fallback": true,
+						"nearest_m": 250
+					}
+				},
+				"__frontage": {
+					"__doc": "Optional. Tags every parcel with how much of it fronts on shapes you supply (water bodies, a coastline, a golf course), by casting rays outward from the shapes' perimeters and crediting the first parcel each ray meets. Each key other than 'enabled' is one set of shapes; 'source' is the id of a dataframe loaded under data.load. Lengths in these settings are meters; output is in the locality's unit. See advanced_settings.md 4.13.",
+					"__doc_osm": "Built in: \"waterfront\": {\"osm\": true} takes the water from OpenStreetMap and types each stretch of shore as ocean, bay, canal, river, lake or ditch (ditch: waterways mapped only as a centerline), giving osm_waterfront_frontage_ft, osm_is_waterfront, osm_waterfront_<type>_ft, osm_waterfront_type, osm_waterfront_name. Tidal shore is typed by how open the water in front of it is; tune with canal_max_width (100 m), ocean_min_fetch (20000 m), ocean_share (0.5), ocean_ray_length (100 m), min_area (500 sqm). Inland water is typed by its water=* tag, or if it has none by shape: canal_min_aspect (15) times longer than wide is a canal, else a lake. Other ids can use \"osm\": true with \"osm_tags\".",
+					"__doc_columns": "For id 'waterfront' (imperial): waterfront_frontage_ft, is_waterfront, and with type_field waterfront_<type>_ft + waterfront_type, with name_field waterfront_name. Classified as land fields automatically.",
+					"__doc_review": "waterfront_review says why a parcel deserves a second look, or NONE: 'common_land' when its frontage is that of the larger parcel it lies inside (condominium units share their common land's frontage, each showing all of it; share_common_land: false turns that off; the built-in waterfront does not share lake frontage unless share_types includes \"lake\"; share_field does the same for your own shapes), 'behind_parcel' when most of its frontage was reached through another parcel (a ray entering a parcel no deeper than through_depth, 15 m, also credits the one behind, so lots behind a lake bank or common beach are not missed; 0 turns that off), 'mixed_types' when other types make up at least mixed_share (1/3) of its frontage, or the reason given in the shapes' review_field when at least review_share (0.5) of its frontage on its main type is on shapes so marked. The OpenStreetMap waterfront fills it in itself (osm_waterfront_review: untagged_shape, tag_vs_shape, canal_width, openness, bay_polygon). Untagged inland water is typed canal or lake by shape; tune with canal_min_aspect (15) and canal_min_slenderness (8).",
+					"__example_osm": {
+						"enabled": true,
+						"waterfront": { "osm": true }
+					},
+					"__example": {
+						"enabled": true,
+						"waterfront": {
+							"source": "waterbodies",
+							"type_field": "WB_TYPE",
+							"type_map": { "SALTWATER CANAL": "canal", "FRESHWATER CANAL": "canal" },
+							"name_field": "WB_NAME",
+							"min_frontage": 3.0,
+							"max_ray_length": 25.0
+						}
+					}
+				},
+				"__area_stats": {
+					"__doc": "Optional 'neighborhood enrichment'. Computes per-location summary statistics of the chosen fields and stamps them onto every parcel as area_stat_<location>_<field>_<stat> columns (e.g. area_stat_neighborhood_bldg_area_finished_sqft_mean). A quantized counterpart to spatial_lag; run it in the modeling stage after cleaning, sales scrutiny, and the train/test split. Derived columns are auto-classified (numeric/categorical, land/impr/other) by inheriting their base field's classification, so models discover them automatically.",
+					"__doc_leakage": "Sale-derived fields (sale_price and its variants) are aggregated over TRAINING valid sales only; all other fields are aggregated over the full universe. Set exclude_test_keys: true to additionally drop test-key parcels from every aggregation (strict out-of-sample hygiene; off by default).",
+					"__doc_locations": "List location fields coarsest -> finest (finest last). Each yields its own independent columns; a group with fewer than min_count observations is left NaN (no fallback) -- rely on the next-coarser location as a separate feature.",
+					"__doc_stats": "numeric defaults: mean, median, std. numeric opt-in: cv, p25, p75, iqr, min, max, sum. categorical defaults (categorical_stats): mode, mode_frac. categorical opt-in: nunique, entropy. Per-location counts are always emitted: count (universe parcels), sales_count, sales_count_improved, sales_count_vacant (training valid sales).",
+					"__doc_sale_rates": "MAGIC: just list 'sale_price' (or 'sale_price_time_adj' -- treated as aliases) and it auto-expands to the full per-area family using the canonical sale field (time-adjusted price when time_adjustment is on, else raw sale_price -- same convention as elsewhere): the price level plus _impr_<unit> ($/finished-building-area, improved sales), _vacant_land_<unit> ($/land-area, vacant sales -- clean land rate), and _impr_land_<unit> ($/land-area, improved sales -- developed-density rate). All synthesized train-only (leakage-safe). You may still list explicit suffixed fields for fine control; _land_<unit> is an accepted alias of _vacant_land_<unit>.",
+					"__example": {
+						"locations": ["city", "census_tract", "neighborhood"],
+						"fields": ["bldg_area_finished_sqft", "land_area_sqft", "bldg_quality_num", "zoning"],
+						"stats": ["mean", "median", "std"],
+						"categorical_stats": ["mode", "mode_frac"],
+						"min_count": 5,
+						"exclude_test_keys": false
+					}
+				}
+			},
 			"__collapse_sparse_categories": {
 				"__doc": "Optional. Per-field rare-category collapse: any category whose row count is below sales_min in hydrated sales OR below univ_min in the universe is replaced by replacement_value (default 'Other'). Skipped for a field if fewer than 2 categories would collapse. Field must be declared in field_classification.*.categorical.",
 				"__doc_output_field": "Optional per-field 'output_field' writes the collapsed result to a NEW column and leaves the source intact -- this is how to collapse a LOCATION field safely (e.g. neighborhood -> neighborhood_collapsed): use the variant ONLY as a model feature and keep the raw location for breakdowns/equity/spatial. Collapsing a location field IN PLACE merges unrelated zones into 'Other' and is warned against loudly. Reserved key 'strict': true escalates those warnings to errors. See advanced_settings.md 5.4.",
@@ -23,7 +74,9 @@
 	},
 	"modeling": {
 		"metadata": {
-			"modeler": "Modeler"
+			"modeler": "Modeler",
+			"__seed": "Random seed for reproducible tree-model tuning/fitting (Optuna sampler, CV folds, final fits). Modeling is always deterministic; XGBoost/LightGBM stay parallel AND reproducible via batched tuning. Change this integer to vary the seed (default 42).",
+			"seed": 42
 		},
 		"instructions": {
 			"feature_selection": {
@@ -64,7 +117,7 @@
 		},
 		"sales_scrutiny": {
 			"location": "neighborhood",
-			"fields_categorical_improved": [],
+			"fields_categorical": [],
 			"fields_numeric": []
 		},
 		"horizontal_equity": {
@@ -258,7 +311,8 @@
 				"dist_to_osm_parks",
 				"dist_to_osm_water_bodies",
 				"median_c_rent",
-				"median_g_rent"
+				"median_g_rent",
+				"total_population"
 			],
 			"+categorical": [
 				"land_class",
@@ -357,8 +411,7 @@
 				"true_impr_value_impr_sqft",
 				"true_impr_value_impr_sqm",
 				"renovation_num",
-				"days_to_reno",
-				"total_population"
+				"days_to_reno"
 			],
 			"+categorical": [
 				"bldg_fixtures",
@@ -373,8 +426,7 @@
 				"bldg_foundation",
 				"bldg_quality_txt",
 				"bldg_condition_txt",
-				"renovation_txt",
-				"reno_date"
+				"renovation_txt"
 			]
 		},
 		"+other": {
@@ -420,6 +472,7 @@
 				"sale_date",
 				"assr_date",
 				"demo_date",
+				"reno_date",
 				"sale_year_month",
 				"sale_year_quarter",
 				"key",

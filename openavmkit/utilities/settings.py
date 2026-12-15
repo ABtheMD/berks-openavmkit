@@ -30,6 +30,7 @@ import geopandas as gpd
 
 import pandas as pd
 from datetime import datetime
+from openavmkit.utilities.text import read_text
 
 
 def load_settings(
@@ -58,8 +59,7 @@ def load_settings(
 
     if settings_object is None:
         try:
-            with open(settings_file, "r") as f:
-                settings = json.load(f)
+            settings = json.loads(read_text(settings_file))
         except FileNotFoundError:
             cwd = os.getcwd()
             full_path = os.path.join(cwd, settings_file)
@@ -133,6 +133,107 @@ def get_valuation_date(s: dict) -> datetime:
     return val_date
 
 
+def get_model_seed(s: dict) -> int:
+    """Return the random seed used for model tuning and fitting.
+
+    Read from ``modeling.metadata.seed`` (default ``42``). This is the single source of
+    truth for reproducibility of the (otherwise nondeterministic) tree-based models: it
+    seeds the Optuna hyperparameter sampler, the cross-validation folds, and the final
+    model fits.
+
+    Modeling is **always deterministic** — there is no nondeterministic mode. The
+    XGBoost/LightGBM tuners stay parallel *and* reproducible via batched ask-and-tell
+    (see ``_run_batched`` in :mod:`openavmkit.tuning`), so determinism costs no
+    parallelism. Provide your own integer to vary the seed; an absent or ``null`` value
+    falls back to ``42``.
+
+    Parameters
+    ----------
+    s : dict
+        Settings dictionary.
+
+    Returns
+    -------
+    int
+        The model seed (always an integer).
+    """
+    seed = s.get("modeling", {}).get("metadata", {}).get("seed", 42)
+    return 42 if seed is None else int(seed)
+
+
+def get_study_set_predictions(s: dict) -> str:
+    """Return which predictions the study set's figures are on.
+
+    The study set is the sales in the look-back before the valuation date
+    (``analysis.ratio_study.look_back_years``), the IAAO frame for auditing a finished roll.
+    ``analysis.ratio_study.study_set_predictions`` says which predictions a model is judged by
+    there:
+
+    - ``"all"`` (default): its predictions on every sale, most of which it trained on. Right
+      for auditing the values a model writes; flattering when set beside the assessor's.
+    - ``"holdout"``: its holdout predictions, each sale valued by a model that never saw it.
+      Under cross-validation every sale has one, so the study set keeps all its sales; with a
+      single split, only the study-set sales in the holdout are left.
+
+    Parameters
+    ----------
+    s : dict
+        Settings dictionary.
+
+    Returns
+    -------
+    str
+        ``"all"`` or ``"holdout"``.
+    """
+    mode = str(s.get("analysis", {}).get("ratio_study", {}).get("study_set_predictions", "all")).lower()
+    if mode not in ("all", "holdout"):
+        raise ValueError(f'analysis.ratio_study.study_set_predictions must be "all" or "holdout", not "{mode}"')
+    return mode
+
+
+def get_assessor_holdout_mode(s: dict) -> str:
+    """Return how the assessor's values relate to the test holdout.
+
+    openavmkit cannot know whether a third party's values respect its randomly-drawn
+    holdout, so by default it does not show the assessor head-to-head on that holdout. If
+    *you* are the assessor (or otherwise know the holdout status), set
+    ``analysis.ratio_study.assessor_holdout`` to declare it:
+
+    - ``"unknown"`` (default): holdout status of the assessor's values is unknown, so the
+      assessor is not shown on the pre-valuation random holdout.
+    - ``"shared"``: the assessor's values were produced honoring this same test holdout
+      (either openavmkit's generated keys, or your own keys supplied via
+      ``modeling.instructions.test_keys_file``), so the assessor *is* shown head-to-head on
+      the holdout.
+
+    Parameters
+    ----------
+    s : dict
+        Settings dictionary.
+
+    Returns
+    -------
+    str
+        ``"unknown"`` or ``"shared"``.
+    """
+    mode = (
+        s.get("analysis", {})
+        .get("ratio_study", {})
+        .get("assessor_holdout", "unknown")
+    )
+    return str(mode).lower()
+
+
+def get_outside_models(s: dict) -> list[str]:
+    """Return the models whose values were made outside openavmkit (``pass_through`` models of a vendor's AVM,
+    say), listed in ``analysis.ratio_study.outside_models``.
+
+    Like the assessor's, their holdout status is unknown: they're left off the pre-valuation random holdout
+    with it (unless ``assessor_holdout`` is ``"shared"``). Default: none.
+    """
+    return list(s.get("analysis", {}).get("ratio_study", {}).get("outside_models", []) or [])
+
+
 def get_look_back_dates(s: dict):
     rs = s.get("analysis", {}).get("ratio_study", {})
     look_back_years = rs.get("look_back_years", 1)
@@ -144,42 +245,113 @@ def get_look_back_dates(s: dict):
     return look_back_date, val_date
 
 
-def resolve_use_sales_from(s: dict) -> tuple[int | None, int | None]:
+def _parse_use_sales_from_entry(entry, val_year: int) -> tuple[int | None, int | None]:
+    """Resolve one ``use_sales_from`` entry into ``(improved_year, vacant_year)``.
+
+    An entry is either an ``int`` (same cutoff for both sale types) or a dict
+    ``{"improved": YYYY, "vacant": YYYY}`` (missing keys fall back to ``val_year - 5``).
+    ``None`` -> ``(None, None)`` (no threshold).
+    """
+    if entry is None:
+        return None, None
+    if isinstance(entry, int):
+        return entry, entry
+    if isinstance(entry, dict):
+        return entry.get("improved", val_year - 5), entry.get("vacant", val_year - 5)
+    return None, None
+
+
+def _is_per_group_use_sales_from(usf) -> bool:
+    """True if ``use_sales_from`` uses the per-model-group schema (``default`` /
+    ``by_model_group``) rather than the legacy scalar / ``{improved, vacant}`` forms."""
+    return isinstance(usf, dict) and ("by_model_group" in usf or "default" in usf)
+
+
+def resolve_use_sales_from(
+    s: dict, model_group: str | None = None
+) -> tuple[int | None, int | None]:
     """Resolve ``modeling.metadata.use_sales_from`` into per-type year thresholds.
 
-    The setting can take three forms:
+    The setting can take four forms:
 
-      * ``None`` (missing) — returns ``(None, None)``; callers should treat
-        as "no threshold".
+      * ``None`` (missing) — returns ``(None, None)``; callers should treat as
+        "no threshold".
       * ``int`` — single cutoff applied to both improved and vacant sales.
-      * ``dict`` — ``{"improved": YYYY, "vacant": YYYY}`` for per-type cutoffs.
-        Missing keys fall back to ``val_year - 5``.
+      * ``dict`` ``{"improved": YYYY, "vacant": YYYY}`` — per-type cutoffs (missing
+        keys fall back to ``val_year - 5``).
+      * ``dict`` ``{"default": <entry>, "by_model_group": {<group>: <entry>}}`` —
+        **per-model-group** cutoffs, where each ``<entry>`` is itself an ``int`` or a
+        ``{improved, vacant}`` dict. A group listed in ``by_model_group`` uses its own
+        window; any other group (or ``model_group=None``) uses ``default``.
 
-    Returns a tuple ``(improved_year, vacant_year)``. Always use this helper
-    instead of parsing ``use_sales_from`` inline — the dict form needs careful
-    branching, and naïve scalar comparisons against a ``Series`` crash with
-    "TypeError: len() of unsized object".
+    Returns ``(improved_year, vacant_year)`` for the requested ``model_group`` (or the
+    default when no group is given). Always use this helper instead of parsing
+    ``use_sales_from`` inline — the dict forms need careful branching, and naïve scalar
+    comparisons against a ``Series`` crash with "TypeError: len() of unsized object".
+
+    See also :func:`use_sales_from_floor`, which the cleaning/clipping stages use to keep
+    the widest window any group needs (they hard-drop, and run before the per-group split).
     """
     md = s.get("modeling", {}).get("metadata", {})
     if "use_sales_from" not in md:
         return None, None
-    use_sales_from = md["use_sales_from"]
-    if use_sales_from is None:
+    usf = md["use_sales_from"]
+    if usf is None:
         return None, None
-    if isinstance(use_sales_from, int):
-        return use_sales_from, use_sales_from
-    if isinstance(use_sales_from, dict):
+    if isinstance(usf, int):
+        return usf, usf
+    if isinstance(usf, dict):
         val_year = get_valuation_date(s).year
-        impr = use_sales_from.get("improved", val_year - 5)
-        vac = use_sales_from.get("vacant", val_year - 5)
-        return impr, vac
+        if _is_per_group_use_sales_from(usf):
+            by_group = usf.get("by_model_group", {}) or {}
+            if model_group is not None and model_group in by_group:
+                return _parse_use_sales_from_entry(by_group[model_group], val_year)
+            return _parse_use_sales_from_entry(usf.get("default"), val_year)
+        # legacy per-type {improved, vacant}
+        return usf.get("improved", val_year - 5), usf.get("vacant", val_year - 5)
     # Fall through: malformed value — return None/None and let callers no-op.
+    return None, None
+
+def use_sales_from_floor(s: dict) -> tuple[int | None, int | None]:
+    """The most-permissive (oldest) ``use_sales_from`` across all groups.
+
+    The cleaning / clipping stages permanently drop too-old sales *before* the per-group
+    train/test split runs, so they must keep down to the widest window any model group
+    needs — otherwise a group with a longer reach (e.g. data-starved commercial) would
+    have its older sales deleted before it is ever modeled. This returns that floor; the
+    per-group narrowing then happens in ``get_data_split_for`` via
+    :func:`resolve_use_sales_from` with a ``model_group``.
+
+    Floor semantics, per sale type: ``None`` (unbounded) if *any* relevant window is
+    ``None``; otherwise the minimum year. For scalar / legacy ``{improved, vacant}``
+    configs this is identical to :func:`resolve_use_sales_from`.
+    """
+    md = s.get("modeling", {}).get("metadata", {})
+    if "use_sales_from" not in md or md["use_sales_from"] is None:
+        return None, None
+    usf = md["use_sales_from"]
+    if isinstance(usf, int):
+        return usf, usf
+    if isinstance(usf, dict):
+        val_year = get_valuation_date(s).year
+        if _is_per_group_use_sales_from(usf):
+            entries = [usf.get("default")] + list((usf.get("by_model_group", {}) or {}).values())
+            pairs = [_parse_use_sales_from_entry(e, val_year) for e in entries]
+            imprs = [p[0] for p in pairs]
+            vacs = [p[1] for p in pairs]
+            floor_impr = None if any(x is None for x in imprs) else min(imprs)
+            floor_vac = None if any(x is None for x in vacs) else min(vacs)
+            return floor_impr, floor_vac
+        return usf.get("improved", val_year - 5), usf.get("vacant", val_year - 5)
     return None, None
 
 
 def get_center(s: dict, gdf: gpd.GeoDataFrame = None) -> tuple[float, float]:
     """
     Get the centroid of all the provided parcel geometry
+
+    ``settings.locality.center`` (degrees) when it's set. Otherwise the middle of the parcels: the area-weighted
+    mean of the distinct parcels' centroids (see ``geometry.area_weighted_center``).
 
     Parameters
     ----------
@@ -203,11 +375,321 @@ def get_center(s: dict, gdf: gpd.GeoDataFrame = None) -> tuple[float, float]:
         longitude = center["longitude"]
         return longitude, latitude
     elif gdf is not None:
-        # calculate the center of the gdf
-        centroid = gdf.geometry.unary_union.centroid
+        # The middle of the parcels, in their own coordinates: the area-weighted mean of the distinct parcels'
+        # centroids (geometry.area_weighted_center).
+        from openavmkit.utilities.geometry import area_weighted_center
+
+        centroid = area_weighted_center(gdf.geometry)
+        if centroid is None:
+            raise ValueError("No parcel shapes to find the middle of, and no settings.locality.center")
         return centroid.x, centroid.y
     else:
         raise ValueError("Could not find locality.center in settings!")
+
+
+# ---------------------------------------------------------------------------
+# Area-statistic ("neighborhood enrichment") field naming and classification.
+#
+# Area stats are per-location summary statistics stamped onto every parcel as
+# ``area_stat_<location>_<field>_<stat>`` features (see ``openavmkit.area_stats``).
+# The naming + classification helpers live here so they stay the single source of
+# truth shared by the enrichment code (which generates the columns) and the field
+# getters (which must auto-discover them for modeling).
+# ---------------------------------------------------------------------------
+
+AREA_STAT_PREFIX = "area_stat_"
+
+# Numeric base fields: these stats are emitted by default, the rest are opt-in.
+AREA_STATS_NUMERIC_DEFAULT = ["mean", "median", "std"]
+AREA_STATS_NUMERIC_OPTIONAL = ["cv", "p25", "p75", "iqr", "min", "max", "sum"]
+
+# Categorical base fields: ``mode``/``mode_frac`` by default, the rest opt-in.
+AREA_STATS_CATEGORICAL_DEFAULT = ["mode", "mode_frac"]
+AREA_STATS_CATEGORICAL_OPTIONAL = ["nunique", "entropy"]
+
+# Stats whose output is itself categorical rather than numeric.
+AREA_STATS_CATEGORICAL_OUTPUT = {"mode"}
+
+
+def get_area_stats_config(s: dict) -> dict:
+    """Return the ``data.process.enrich.area_stats`` config block (or ``{}``).
+
+    Parameters
+    ----------
+    s : dict
+        Settings dictionary.
+
+    Returns
+    -------
+    dict
+        The area-stats configuration, or an empty dict if the feature is not
+        configured for this locality.
+    """
+    return (
+        s.get("data", {})
+        .get("process", {})
+        .get("enrich", {})
+        .get("area_stats", {})
+    ) or {}
+
+
+def make_area_stat_field_name(location: str, field: str, stat: str) -> str:
+    """Build the derived column name for one (location, field, stat) combination.
+
+    Examples
+    --------
+    ``make_area_stat_field_name("neighborhood", "bldg_area_finished_sqft", "mean")``
+    returns ``"area_stat_neighborhood_bldg_area_finished_sqft_mean"``.
+    """
+    return f"{AREA_STAT_PREFIX}{location}_{field}_{stat}"
+
+
+# Per-location count columns always emitted by area-stats enrichment:
+#   count                 -> universe parcels in the location
+#   sales_count           -> training valid sales in the location
+#   sales_count_improved  -> of those, improved sales
+#   sales_count_vacant    -> of those, vacant sales
+AREA_STAT_COUNT_KINDS = ["count", "sales_count", "sales_count_improved", "sales_count_vacant"]
+
+
+def make_area_stat_count_field_name(location: str, kind: str = "count") -> str:
+    """Build a per-location count column name (e.g. ``area_stat_neighborhood_sales_count``).
+
+    ``kind`` is one of :data:`AREA_STAT_COUNT_KINDS`; defaults to the universe parcel count.
+    """
+    return f"{AREA_STAT_PREFIX}{location}_{kind}"
+
+
+def is_sale_derived_field(s: dict, field: str) -> bool:
+    """Whether ``field`` is the sale price (or a sale-price variant).
+
+    Sale-derived fields must be aggregated over training valid sales only to
+    avoid leaking the target; everything else aggregates over the universe. The
+    sale field is always ``sale_price`` or ``sale_price_time_adj`` (see
+    ``openavmkit.data.get_sale_field``), so a prefix check covers both without a
+    circular import back into ``data``.
+    """
+    return str(field).startswith("sale_price")
+
+
+# Bare sale-price entries in an area_stats `fields` list trigger auto-expansion into the
+# full per-area family. The colloquial "_time_adjusted" spelling is accepted too.
+AREA_STATS_SALE_PRICE_TRIGGERS = {
+    "sale_price",
+    "sale_price_time_adj",
+    "sale_price_time_adjusted",
+}
+
+
+def expand_area_stats_fields(s: dict, fields: list) -> list:
+    """Expand a bare sale-price entry into the full per-area sale-rate family.
+
+    Listing ``sale_price`` or ``sale_price_time_adj`` (treated as aliases) auto-generates
+    the price level plus the three area-normalized rates (``_impr_<unit>``,
+    ``_vacant_land_<unit>``, ``_impr_land_<unit>``) — no suffixes needed. It uses the
+    canonical sale field, matching :func:`openavmkit.data.get_sale_field`: the
+    time-adjusted price when time adjustment is enabled, otherwise the raw sale price (one
+    base, not both). All other fields pass through unchanged; the result is de-duplicated
+    and order-preserving.
+
+    Parameters
+    ----------
+    s : dict
+        Settings dictionary.
+    fields : list
+        The configured ``area_stats.fields`` list.
+
+    Returns
+    -------
+    list
+        The expanded field list.
+    """
+    unit = area_unit(s)
+    ta_on = bool(get_time_adjustment_instructions(s).get("use", True))
+    base = "sale_price_time_adj" if ta_on else "sale_price"
+
+    expanded: list = []
+    for field in fields:
+        if field in AREA_STATS_SALE_PRICE_TRIGGERS:
+            expanded.append(base)  # price level
+            if unit:
+                expanded.append(f"{base}_impr_{unit}")
+                expanded.append(f"{base}_vacant_land_{unit}")
+                expanded.append(f"{base}_impr_land_{unit}")
+        else:
+            expanded.append(field)
+
+    seen, out = set(), []
+    for field in expanded:
+        if field not in seen:
+            seen.add(field)
+            out.append(field)
+    return out
+
+
+def _classify_base_field_raw(s: dict, field: str) -> tuple[str | None, str | None]:
+    """Resolve a base field's ``(bucket, kind)`` from the *raw* classification lists.
+
+    Reads ``field_classification`` directly (not via :func:`get_fields_numeric` /
+    :func:`get_fields_categorical`) so it can be called from inside those getters
+    without recursion. Returns ``(None, None)`` if the field is unclassified.
+    """
+    if is_sale_derived_field(s, field):
+        return "other", "numeric"
+    fc = s.get("field_classification", {})
+    for bucket in ("land", "impr", "other"):
+        b = fc.get(bucket, {})
+        if field in b.get("numeric", []) or field in b.get("boolean", []):
+            return bucket, "numeric"
+        if field in b.get("categorical", []):
+            return bucket, "categorical"
+    return None, None
+
+
+def get_area_stats_fields(s: dict, df: pd.DataFrame = None) -> dict:
+    """Enumerate the area-stat derived fields and their classifications.
+
+    For each configured ``location × field × stat`` combination this returns the
+    generated column name mapped to metadata describing how it should be treated:
+
+    - ``bucket``: ``"land"`` / ``"impr"`` / ``"other"`` inherited from the base field
+    - ``kind``: ``"numeric"`` or ``"categorical"`` (the *output* kind of the stat)
+    - ``location`` / ``base_field`` / ``stat``: the components it was built from
+
+    A per-location ``count`` column (group size) is always included. Base fields
+    that are unclassified in settings are skipped (so they don't pollute the
+    model's feature lists with unknown buckets).
+
+    Parameters
+    ----------
+    s : dict
+        Settings dictionary.
+    df : pandas.DataFrame, optional
+        If given, only columns actually present in ``df`` are returned.
+
+    Returns
+    -------
+    dict
+        Mapping of derived column name to its metadata dict.
+    """
+    cfg = get_area_stats_config(s)
+    out: dict = {}
+    if not cfg:
+        return out
+
+    locations = cfg.get("locations", []) or []
+    fields = expand_area_stats_fields(s, cfg.get("fields", []) or [])
+    num_stats = cfg.get("stats", AREA_STATS_NUMERIC_DEFAULT) or []
+    cat_stats = cfg.get("categorical_stats", AREA_STATS_CATEGORICAL_DEFAULT) or []
+
+    for location in locations:
+        for count_kind in AREA_STAT_COUNT_KINDS:
+            out[make_area_stat_count_field_name(location, count_kind)] = {
+                "bucket": "other",
+                "kind": "numeric",
+                "location": location,
+                "base_field": None,
+                "stat": count_kind,
+            }
+        for field in fields:
+            bucket, kind = _classify_base_field_raw(s, field)
+            if kind is None:
+                continue
+            stats_list = num_stats if kind == "numeric" else cat_stats
+            for stat in stats_list:
+                name = make_area_stat_field_name(location, field, stat)
+                out_kind = (
+                    "categorical" if stat in AREA_STATS_CATEGORICAL_OUTPUT else "numeric"
+                )
+                out[name] = {
+                    "bucket": bucket,
+                    "kind": out_kind,
+                    "location": location,
+                    "base_field": field,
+                    "stat": stat,
+                }
+
+    if df is not None:
+        out = {k: v for k, v in out.items() if k in df.columns}
+    return out
+
+
+def get_frontage_stem(feature: str, config: dict) -> str:
+    """
+    Get the stem that names the columns of one ``data.process.enrich.frontage`` entry.
+
+    Parameters
+    ----------
+    feature : str
+        The entry's id (its key under ``data.process.enrich.frontage``)
+    config : dict
+        The entry's settings
+
+    Returns
+    -------
+    str
+        The id itself for shapes the user supplied, or the id prefixed with "osm_" for
+        shapes fetched from OpenStreetMap
+    """
+    return f"osm_{feature}" if config.get("osm", False) else feature
+
+
+def get_frontage_fields(s: dict, df: pd.DataFrame = None) -> dict:
+    """
+    Get the fields that the frontage enrichment (``data.process.enrich.frontage``)
+    produces, classified by kind. All of them pertain to land.
+
+    Frontage columns are named after the ids and feature types in the user's own
+    settings and shapefiles, so they cannot be listed in the settings template; this
+    derives their classification from the settings instead.
+
+    Parameters
+    ----------
+    s : dict
+        Settings dictionary
+    df : pd.DataFrame
+        Your dataset. The per-type frontage columns can only be found with one, since
+        the types come from the shapes; without it only the fixed columns are returned.
+
+    Returns
+    -------
+    dict
+        Dictionary with keys "numeric", "categorical" and "boolean", each a list of
+        field names
+    """
+    out = {"numeric": [], "categorical": [], "boolean": []}
+    frontage = s.get("data", {}).get("process", {}).get("enrich", {}).get("frontage", {})
+    if not isinstance(frontage, dict):
+        return out
+    unit = get_short_distance_unit(s) or "ft"
+    for feature, config in frontage.items():
+        if not isinstance(config, dict):
+            continue
+        stem = get_frontage_stem(feature, config)
+        numeric = [f"{stem}_frontage_{unit}"]
+        if df is not None:
+            numeric += [
+                c for c in df.columns
+                if isinstance(c, str)
+                and c.startswith(f"{stem}_")
+                and c.endswith(f"_{unit}")
+                and c not in numeric
+            ]
+        out["numeric"] += numeric
+        out["categorical"] += [f"{stem}_type", f"{stem}_name", f"{stem}_review"]
+        out["boolean"].append(get_frontage_flag(feature, config))
+    if df is not None:
+        out = {k: [f for f in v if f in df.columns] for k, v in out.items()}
+    return out
+
+
+def get_frontage_flag(feature: str, config: dict) -> str:
+    """
+    Get the name of the boolean column saying whether a parcel fronts on the shapes of
+    one ``data.process.enrich.frontage`` entry: ``is_<id>``, or ``osm_is_<id>`` for
+    shapes fetched from OpenStreetMap.
+    """
+    return f"osm_is_{feature}" if config.get("osm", False) else f"is_{feature}"
 
 
 def get_fields_land(s: dict, df: pd.DataFrame = None) -> dict:
@@ -231,10 +713,17 @@ def get_fields_land(s: dict, df: pd.DataFrame = None) -> dict:
           - "boolean": list of boolean fields
     """
     fields_land = _get_fields(s, "land", df)
+    for kind, fields in get_frontage_fields(s, df).items():
+        fields_land[kind] = fields_land[kind] + fields
     fields_unclassified = _get_unclassified_fields(s, df)
 
     for field in fields_unclassified:
         if field.startswith("dist_to_") or field.startswith("within_") or field.startswith("proximity_to_") or field.startswith("spatial_lag_"):
+            fields_land["numeric"].append(field)
+        # Defensive net for area-stat columns that reach the getter without their
+        # config context (e.g. loaded from cache). Numeric stats only -- the
+        # categorical ``_mode`` variant is handled by get_fields_categorical.
+        elif field.startswith(AREA_STAT_PREFIX) and not field.endswith("_mode"):
             fields_land["numeric"].append(field)
 
     for key in fields_land:
@@ -429,6 +918,9 @@ def get_fields_boolean(
     if "other" in types:
         bools += s.get("field_classification", {}).get("other", {}).get(field_type, [])
 
+    if "land" in types:
+        bools += [f for f in get_frontage_fields(s, df)["boolean"] if f not in bools]
+
     if df is not None:
         bools = [bool for bool in bools if bool in df]
     return bools
@@ -497,6 +989,18 @@ def get_fields_categorical(
             if out_field and src_field in cats and out_field not in cats:
                 cats.append(out_field)
 
+    # area-stat derived fields whose output is categorical (e.g. ``..._mode``)
+    # inherit their base field's bucket; include those in the requested types.
+    for name, meta in get_area_stats_fields(s, df).items():
+        if meta["kind"] == "categorical" and meta["bucket"] in types and name not in cats:
+            cats.append(name)
+
+    if "land" in types:
+        frontage = get_frontage_fields(s, df)
+        kinds = ["categorical", "boolean"] if include_boolean else ["categorical"]
+        for kind in kinds:
+            cats += [f for f in frontage[kind] if f not in cats]
+
     if df is not None:
         cats = [cat for cat in cats if cat in df]
     return cats
@@ -546,6 +1050,19 @@ def get_fields_numeric(
             nums += (
                 s.get("field_classification", {}).get("other", {}).get("boolean", [])
             )
+
+    # area-stat derived fields with numeric output inherit their base field's
+    # bucket; include those in the requested types so models auto-discover them.
+    for name, meta in get_area_stats_fields(s, df).items():
+        if meta["kind"] == "numeric" and meta["bucket"] in types and name not in nums:
+            nums.append(name)
+
+    if "land" in types:
+        frontage = get_frontage_fields(s, df)
+        kinds = ["numeric", "boolean"] if include_boolean else ["numeric"]
+        for kind in kinds:
+            nums += [f for f in frontage[kind] if f not in nums]
+
     if df is not None:
         nums = [num for num in nums if num in df]
     return nums
@@ -866,9 +1383,20 @@ def get_ensemble_instructions(settings: dict, mv: str) -> dict:
         type = "median"
     if type in ("median", "mean"):
         models = ensemble.get("models", [])
+        # "optimize" controls whether the greedy backward-elimination optimizer
+        # runs. Its default depends on whether the user supplied an explicit
+        # model list:
+        #   - models given, optimize unspecified  -> False (use the list as-is;
+        #     it is a whitelist of exactly which models to ensemble)
+        #   - models given, optimize=True          -> optimize *from* the whitelist
+        #   - models omitted, optimize unspecified -> True (optimize over all
+        #     models -- the historical default)
+        #   - models omitted, optimize=True        -> optimize over all models
+        optimize = ensemble.get("optimize", len(models) == 0)
         return {
             "type": type,
-            "models": models
+            "models": models,
+            "optimize": optimize,
         }
     elif type == "local":
         locations = ensemble.get("locations", None)
@@ -883,6 +1411,18 @@ def get_ensemble_instructions(settings: dict, mv: str) -> dict:
 
 def get_time_adjustment_instructions(settings: dict):
     return settings.get("data", {}).get("process", {}).get("time_adjustment", {})
+
+
+def get_sales_scrutiny_drops(
+    settings: dict, clusters: bool = False, heuristics: bool = True
+) -> tuple[bool, bool]:
+    """Whether sales scrutiny drops the sales it flags: (cluster outliers, heuristics).
+
+    Read from ``analysis.sales_scrutiny.drop.clusters`` and ``.drop.heuristics``; the
+    arguments are the defaults for what the settings don't say.
+    """
+    drop = settings.get("analysis", {}).get("sales_scrutiny", {}).get("drop", {})
+    return bool(drop.get("clusters", clusters)), bool(drop.get("heuristics", heuristics))
 
 
 def get_collapse_sparse_categories_config(settings: dict) -> dict:
@@ -1485,7 +2025,22 @@ def _is_series_all_bools(series: pd.Series) -> bool:
     return True
 
 
-def _get_max_ratio_study_trim(settings: dict, model_group: str)->float:
+def get_max_ratio_study_trim(settings: dict, model_group: str)->float:
+    """The most a ratio study trims for a model group: ``analysis.ratio_study.trim`` (the group's entry, else
+    ``default``)'s ``max_percent``.
+
+    Parameters
+    ----------
+    settings : dict
+        The settings.
+    model_group : str
+        The model group.
+
+    Returns
+    -------
+    float
+        A share, 0 to 1 (0.1 when not set).
+    """
     trim = settings.get("analysis",{}).get("ratio_study",{}).get("trim",{})
     entry = trim.get(model_group, trim.get("default", {}))
     return entry.get("max_percent", 0.1)
@@ -1556,12 +2111,18 @@ def get_dupes(entry: dict, df: pd.DataFrame = None, is_geometry: bool = False):
     if dupes == "auto":
         if df is not None:
             if is_geometry:
-                cols = [col for col in df.columns.values if col != "geometry"]
-                col = cols[0]
+                # Prefer a canonical key: de-duping a parcel layer on an arbitrary
+                # attribute (e.g. a building type) silently drops most parcels.
+                key_cols = [k for k in ["key", "key2", "key3"] if k in df]
+                if key_cols:
+                    col = key_cols[0]
+                else:
+                    cols = [col for col in df.columns.values if col != "geometry"]
+                    col = cols[0]
                 dupes = {"subset": [col], "sort_by": [col, "asc"], "drop": True}
-                if dupes_was_none:
+                if dupes_was_none and col not in ["key", "key2", "key3"]:
                     warnings.warn(
-                        f"'dupes' not found, defaulting to \"{col}\" as de-dedupe key. Set 'dupes:\"auto\" to remove this warning.'"
+                        f"'dupes' not found and no key column present, defaulting to \"{col}\" as de-dupe key. Set 'dupes' explicitly to remove this warning."
                     )
             else:
                 keys = ["key_sale", "key", "key2", "key3"]
@@ -1590,5 +2151,8 @@ def get_dupes(entry: dict, df: pd.DataFrame = None, is_geometry: bool = False):
         else:
             dupes = {"subset": ["key"], "sort_by": ["key", "asc"], "drop": True}
     elif dupes == "allow":
-        dupes = {}
+        # Explicit "keep all rows" signal. Must be distinct from {} (the no-dupes-specified
+        # default), which means "de-dupe on key". Without this flag both collapse to {} and a
+        # keyed source declared dupes:"allow" would be silently de-duplicated on key.
+        dupes = {"allow": True}
     return dupes

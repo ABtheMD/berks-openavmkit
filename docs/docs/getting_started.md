@@ -5,8 +5,26 @@
 OpenAVMKit can be used three ways. Pick the one that fits, then follow the corresponding install option below.
 
 - **Notebook user** — you want to run the pipeline notebooks on a locality (assess, clean, model, evaluate). Most users start here. After install, do the [smoke test below](#smoke-test-with-sample-data) to confirm everything works, then jump to the [tutorial](tutorial.md) for an end-to-end walkthrough of building a jurisdiction from your own data.
-- **Python library user** — you want to import `openavmkit` modules into your own Python code (analysis scripts, custom pipelines, dashboards). After install, see [The Basics → Code modules](the_basics.md#code-modules), then the [API reference](api/) for what's available.
+- **Python library user** — you want to import `openavmkit` modules into your own Python code (analysis scripts, custom pipelines, dashboards). After install, see [The Basics → Code modules](the_basics.md#code-modules), then the [API reference](../api/index.md) for what's available.
 - **Contributor / coding agent** — you want to extend OpenAVMKit. Install from Git (option 2 below), then read [AGENTS.md](https://github.com/larsiusprime/openavmkit/blob/master/AGENTS.md) at the repo root for conventions and gotchas, plus [CONTRIBUTING.md](https://github.com/larsiusprime/openavmkit/blob/master/CONTRIBUTING.md) for the PR workflow.
+
+## What each install gives you
+
+OpenAVMKit's own requirements are only what it needs to run. The tools for notebooks and for testing are installed separately, so a script or an app that uses OpenAVMKit doesn't carry them:
+
+| You want to… | Install | What it adds |
+|---|---|---|
+| Use the library in your own Python code | `pip install openavmkit` (PyPI), or `pip install -e .` (Git) | OpenAVMKit and the libraries it runs on |
+| Run the pipeline notebooks | the above, then `pip install jupyter`, plus the extras for any models your settings run (below) | Jupyter, which brings IPython: tables show as rich tables in a notebook |
+| Sync a locality with cloud storage (`cloud_sync`: Azure, Hugging Face, SFTP) | `pip install "openavmkit[cloud]"` | The cloud services' SDKs: `azure-storage-blob`, `huggingface-hub`, `paramiko` |
+| Use the `ngboost` model | `pip install "openavmkit[ngboost]"` | `ngboost` |
+| Use the `xgboost` model (and the xgboost and ensemble fill-in experiments) | `pip install "openavmkit[xgboost]"` | `xgboost` |
+| Use the `catboost` model | `pip install "openavmkit[catboost]"` | `catboost` (with plotly and graphviz) |
+| Run the test suite, or contribute | `pip install -e ".[dev]"` (Git only: the tests aren't in the PyPI package) | `pytest`, `ruff` and `ipython`, and every extra above |
+
+The cloud SDKs and the NGBoost, XGBoost and CatBoost models are loaded only when used: without them, everything else works (LightGBM, the linear models, layered comps…), and `cloud_sync` says which extra to install. A model run checks first: if your settings name a model whose engine isn't installed, it stops before training anything and gives the one command that installs every missing engine. To install everything: `pip install "openavmkit[cloud,ngboost,xgboost,catboost]"`.
+
+Outside a notebook (a script, a terminal), OpenAVMKit prints its tables as plain text; it doesn't need IPython. Up to 0.7.0, `ipython`, `pytest` and `pipreqs` were OpenAVMKit's own requirements; they no longer are, so `pytest` in particular comes only with `[dev]`. (`layeredcompmodel` 0.3.1 no longer brings IPython either.)
 
 ## Option 1 - Install from PyPI
 
@@ -17,6 +35,8 @@ You can install the latest stable release directly from PyPI without cloning the
 ```bash
 pip install openavmkit
 ```
+
+This installs the library only. To run the notebooks, also [install Jupyter](#running-jupyter-notebooks).
 
 ## Option 2 - Install from Git
 
@@ -131,12 +151,14 @@ First, make sure you've followed the above steps.
 
 Then, in your command line environment, make sure you are in the top level of the `openavmkit/` directory. That is the same directory which contains the `setup.py` file.
 
-Install the library from the checked-out source (editable mode is recommended for development):
+Install the library from the checked-out source (editable mode is recommended for development), with the test and development tools:
 ```bash
-pip install -e .
+pip install -e ".[dev]"
 ```
 
 The "." in that command is a special symbol that refers to the current directory. So when you run `pip install .`, you are telling `pip` to install the library contained in the current directory. That's why it's important to make sure you're in the right directory when you run this command!
+
+`[dev]` adds the tools for running the tests and working on the code: `pytest`, `ruff` and `ipython`. If you only want to use the library, `pip install -e .` is enough, but you won't be able to [run the tests](#running-tests).
 
 ## Running Jupyter notebooks
 
@@ -147,6 +169,8 @@ To use the Jupyter notebooks, you'll first need to install Jupyter:
 ```bash
 pip install jupyter
 ```
+
+Jupyter brings IPython with it, which OpenAVMKit uses to show tables richly inside a notebook; nothing else is needed.
 
 With Jupyter installed, you can start the Jupyter notebook server* by running this command:
 
@@ -162,7 +186,13 @@ When you run `jupyter notebook`, it will open a new tab in your web browser that
 
 To ensure everything is working properly, you can run the test suite. This will execute all unit tests from the `tests/` directory.
 
-Run the tests using `pytest`:
+The tests need the development tools, which aren't installed with OpenAVMKit itself. If you installed with plain `pip install -e .`, add them first (from the top level of the `openavmkit/` directory):
+
+```bash
+pip install -e ".[dev]"
+```
+
+Then run the tests using `pytest`:
 
 ```bash
 pytest
@@ -187,6 +217,8 @@ Crucially, you do NOT have to create an account or login credentials to connect 
 Let's go through the steps one by one.
 
 ### 1. Create locality folder and cloud.json file
+
+The download goes through OpenAVMKit's cloud support, an optional extra: install it first with `pip install "openavmkit[cloud]"` (the Docker image and `[dev]` already include it).
 
 - Navigate to the directory you installed openavmkit to and find the `notebooks/pipeline/data` path.  
 - Create a folder with the name `us-nc-guilford`  

@@ -11,24 +11,29 @@ Together with :mod:`openavmkit.horizontal_equity_study` and
 equity analysis suite.
 """
 from typing import Dict
-import scipy.stats as stats
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import warnings
-from openavmkit.utilities.stats import ConfidenceStat, calc_ratio_stats_bootstrap, calc_prb
+from openavmkit.utilities.stats import (
+    ConfidenceStat,
+    calc_ratio_stats_bootstrap,
+    calc_prb,
+    calc_median_confidence_interval,
+)
 
 def get_vertical_equity_scores(df, sale_field: str, valuation_field: str) -> Dict[str, float]:
     df = df.copy()
     df["ratio"] = df[valuation_field] / df[sale_field]
     median_ratio = df["ratio"].median()
-    df["market_proxy"] = (df[sale_field] * 0.5) + (df[valuation_field]/median_ratio)
+    # The market value proxy: the average of the sale price and the value brought to the median ratio.
+    df["market_proxy"] = 0.5 * df[sale_field] + 0.5 * (df[valuation_field] / median_ratio)
     observation_count = len(df)
     if 20 <= observation_count <= 50:
         percentile_group_count = 2
     elif 51 <= observation_count <= 500:
         percentile_group_count = 4
-    elif observation_count > 501:
+    elif observation_count > 500:
         percentile_group_count = 10
     else:
         # VEI cannot be calculated for less than 20 observations
@@ -38,62 +43,76 @@ def get_vertical_equity_scores(df, sale_field: str, valuation_field: str) -> Dic
             "group_stats": None
         }
 
-    # Guard against a degenerate market proxy. When the valuation is all-zero or
-    # all-NaN (e.g. a tax-exempt model group with $0 assessed values), median_ratio
-    # collapses to 0 or NaN and market_proxy becomes non-finite; likewise a proxy
-    # with fewer distinct values than requested percentile groups makes pd.qcut
-    # raise "Bin edges must be unique". Degrade to NaN -- as we already do for
-    # fewer than 20 observations -- rather than crashing the whole modeling run.
-    market_proxy_finite = (
-        df["market_proxy"].replace([np.inf, -np.inf], np.nan).dropna()
-    )
-    if (
-        not np.isfinite(median_ratio)
-        or median_ratio == 0
-        or market_proxy_finite.nunique() < 2
-    ):
-        return {
-            "vei": np.nan,
-            "vei_significance": np.nan,
-            "group_stats": None
-        }
+    # A zero or non-finite median ratio (e.g. a tax-exempt group valued at $0) makes the
+    # market proxy meaningless and VEI's denominator zero; degrade to NaN.
+    if not np.isfinite(median_ratio) or median_ratio == 0:
+        return {"vei": np.nan, "vei_significance": np.nan, "group_stats": None}
 
+    # Median confidence intervals per IAAO Standard on Ratio Studies (Exposure Draft,
+    # May 2026) Appendix D.2, which E.1 Step 4 points to. These are nonparametric
+    # order-statistic bounds on the MEDIAN -- not a t-interval around the mean, which
+    # is what this used to compute. D.2: "Unlike the mean, the median confidence
+    # interval does not depend on the assumption of a normal distribution, and it is
+    # not nearly as affected by outlier ratios."
     def ci_90_lower(x):
         if len(x) <= 1: return np.nan
-        # 90% CI uses the 95th percentile for a two-tailed test
-        return np.mean(x) - stats.sem(x) * stats.t.ppf(0.95, df=len(x) - 1)
+        return calc_median_confidence_interval(np.asarray(x, dtype=float), 0.90)[0]
 
     def ci_90_upper(x):
         if len(x) <= 1: return np.nan
-        return np.mean(x) + stats.sem(x) * stats.t.ppf(0.95, df=len(x) - 1)
+        return calc_median_confidence_interval(np.asarray(x, dtype=float), 0.90)[1]
 
-    # Split the df into value tiers by the market proxy. duplicates="drop"
-    # tolerates concentrated values (repeated quantile edges) instead of raising;
-    # it can yield fewer tiers than requested, so we index the actual top/bottom
-    # tiers below rather than assuming labels 0..percentile_group_count-1.
-    df["percentile_group"] = pd.qcut(
-        df["market_proxy"], q=percentile_group_count, labels=False,
-        duplicates="drop"
-    )
-    grouped = df.groupby("percentile_group")
-    group_stats = grouped['ratio'].agg(
-        ratio='median',
-        lower=ci_90_lower,
-        upper=ci_90_upper
-    )
-    if len(group_stats) < 2:
-        # need at least a bottom and top tier to measure vertical equity
-        return {
-            "vei": np.nan,
-            "vei_significance": np.nan,
-            "group_stats": None
-        }
-    bottom = group_stats.index.min()
-    top = group_stats.index.max()
-    # VEI is 100 * (top-tier median ratio - bottom-tier median ratio) / median_ratio
-    vei_score = 100 * (group_stats.loc[top, "ratio"] - group_stats.loc[bottom, "ratio"]) / median_ratio
-    # VEI significance = 100 * (Lower CI for top tier - Upper CI for bottom tier) / median_ratio
-    vei_significance = 100 * (group_stats.loc[top, "lower"] - group_stats.loc[bottom, "upper"]) / median_ratio
+    # Guard against a degenerate market proxy. If a model produced all-NaN predictions
+    # (e.g. its inputs are absent for this model group), the ratio -> market_proxy chain is
+    # all-NaN, and pd.qcut would raise "Bin edges must be unique: [nan, nan, ...]". With too
+    # few distinct values to form the requested number of groups, qcut likewise can't build
+    # unique bin edges. Either way, warn and return NaN VEI rather than crashing the run.
+    n_distinct = int(df["market_proxy"].nunique(dropna=True))
+    if n_distinct < percentile_group_count:
+        warnings.warn(
+            f"get_vertical_equity_scores: 'market_proxy' has only {n_distinct} distinct "
+            f"non-NaN value(s) — too few to form {percentile_group_count} percentile groups "
+            f"(often all-NaN predictions from a model whose inputs are absent for this group). "
+            f"Returning NaN VEI.",
+            stacklevel=2,
+        )
+        return {"vei": np.nan, "vei_significance": np.nan, "group_stats": None}
+
+    #split the df into percentile_group_count groups based on the market proxy
+    try:
+        df["percentile_group"] = pd.qcut(df["market_proxy"], q=percentile_group_count, labels=False)
+        grouped = df.groupby("percentile_group")
+        group_stats = grouped['ratio'].agg(
+            ratio='median',
+            lower=ci_90_lower,
+            upper=ci_90_upper,
+            n='size',
+        )
+        top_group = percentile_group_count - 1
+        if top_group not in group_stats.index or 0 not in group_stats.index:
+            raise ValueError("percentile groups collapsed below the requested count")
+
+        # E.1 Step 5 -- the POINT ESTIMATE is last percentile group minus first:
+        #   VEI = 100 * ((MEDIAN Last PG - MEDIAN First PG) / Sample MEDIAN)
+        vei_score = 100 * (group_stats.loc[top_group, "ratio"] - group_stats.loc[0, "ratio"]) / median_ratio
+
+        # E.1 Step 7 -- SIGNIFICANCE uses the groups with the highest and lowest
+        # medians, which are not necessarily the last and first. The draft is explicit
+        # on p.79: "Vertical inequities can be presented in many shapes so it may not
+        # always be the first and last percentile groups which are the highest and
+        # lowest medians."
+        #   VEI Significance = 100 * (Lower CI Limit for PG with the Highest Median
+        #                             - Upper CI Limit for PG with the Lowest Median)
+        #                            / Sample MEDIAN
+        highest_pg = group_stats["ratio"].idxmax()
+        lowest_pg = group_stats["ratio"].idxmin()
+        vei_significance = 100 * (group_stats.loc[highest_pg, "lower"] - group_stats.loc[lowest_pg, "upper"]) / median_ratio
+    except (ValueError, IndexError) as e:
+        warnings.warn(
+            f"get_vertical_equity_scores: could not compute VEI ({e}); returning NaN.",
+            stacklevel=2,
+        )
+        return {"vei": np.nan, "vei_significance": np.nan, "group_stats": None}
     return {
         "vei": vei_score,
         "vei_significance": vei_significance,
@@ -142,7 +161,8 @@ class VerticalEquityStudy:
         sales = df_sales[field_sales].to_numpy()
         
         results = calc_ratio_stats_bootstrap(predictions, sales, confidence_interval, iterations=iterations, seed=seed)
-        
+        self.prd = results["prd"]
+
         prb_point, prb_low, prb_high = calc_prb(predictions, sales, confidence_interval)
         
         self.prb = ConfidenceStat(prb_point, confidence_interval, prb_low, prb_high)
@@ -267,6 +287,7 @@ def _calc_quantiles(df: pd.DataFrame, field: str):
 def _calc_grouped_quantiles(df_in: pd.DataFrame, value_field: str, group_field: str):
     df = df_in.copy()
     df["quantile"] = _calc_quantiles(df, value_field)
+    df_group_to_quantile = df.groupby(group_field)["quantile"].agg(lambda x: pd.Series.mode(x)[0]).reset_index()
     df2 = df_in.merge(df_group_to_quantile, on=group_field, how="left")
     return df2["quantile"]
 

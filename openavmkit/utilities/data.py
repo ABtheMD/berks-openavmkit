@@ -15,6 +15,7 @@ Largely internal but several of these are imported across many modules.
 """
 import os
 import pickle
+import warnings
 
 import geopandas as gpd
 import numpy as np
@@ -26,6 +27,7 @@ from collections import defaultdict
 from scipy.spatial._ckdtree import cKDTree
 
 from openavmkit.utilities.settings import get_model_group_ids, area_unit
+from openavmkit import progress
 
 
 def is_column_of_type(df: pd.DataFrame, col: str, type_name: str) -> bool:
@@ -361,7 +363,7 @@ def do_per_model_group(
     if not model_group_values:
         raise ValueError(f"Column '{model_group}' has no values defined. Please define at least one model group in settings.modeling.model_groups.  Re-tag model groups before returning here.")
     
-    for model_group in model_groups:
+    for i, model_group in enumerate(model_groups):
         if pd.isna(model_group):
             continue
         if skip is not None and model_group in skip:
@@ -371,6 +373,7 @@ def do_per_model_group(
 
         if verbose:
             print(f"Processing model group: {model_group}")
+        progress.detail(f"{model_group} ({i + 1} of {len(model_groups)})", sub=i / len(model_groups))
 
         # Copy params locally to avoid side effects.
         params_local = params.copy()
@@ -837,6 +840,28 @@ def calc_spatial_lag(
 
         # Choose the number of nearest neighbors to use
         k = neighbors  # You can adjust this number as needed
+
+        # cKDTree pads a short result with index == len(coords_train), so with fewer
+        # sample points than k the `parcel_values[indices]` lookup below raises
+        # IndexError. Degrade the way this function already degrades for missing lag
+        # values -- fall back to the field's median across the sample -- rather than
+        # taking down the caller. A thin sample is a fact about the data, not a
+        # misconfiguration.
+        if len(coords_train) < k + (1 if exclude_self_in_sample else 0):
+            warnings.warn(
+                f"calc_spatial_lag: only {len(coords_train)} sample parcel(s) for "
+                f"'{value_field}' but k={k}"
+                f"{' (+1 for self-exclusion)' if exclude_self_in_sample else ''}; "
+                f"falling back to the sample median for every row."
+            )
+            fallback = df_sample[value_field].median()
+            if pd.isna(fallback):
+                # No sample at all leaves no median to fall back to. Write zeros, as
+                # the sale-price lag does, rather than a NaN column: a NaN ind_var is
+                # fatal to the linear engines downstream.
+                fallback = 0.0
+            df[f"spatial_lag_{value_field}"] = fallback
+            continue
 
         # Query the tree: for each parcel in df_universe, find the k nearest parcels
         # distances: shape (n_universe, k); indices: corresponding indices in df_sales

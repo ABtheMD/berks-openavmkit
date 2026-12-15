@@ -10,6 +10,7 @@ Rules:
 - This module imports from other modules, but no other modules import from it.
 """
 
+import glob
 import os
 import pickle
 import warnings
@@ -21,11 +22,13 @@ import geopandas as gpd
 
 import openavmkit
 import openavmkit.data
-import openavmkit.benchmark
+import openavmkit.area_stats
+import openavmkit.model_runner
 import openavmkit.checkpoint
 import openavmkit.ratio_study
 import openavmkit.horizontal_equity_study
 import openavmkit.vertical_equity_study
+import openavmkit.value_studies
 import openavmkit.cleaning
 import openavmkit.settings_generator
 
@@ -49,10 +52,14 @@ from openavmkit.sales_scrutiny_study import (
     mark_ss_ids_per_model_group,
     run_heuristics,
     drop_manual_exclusions,
+    read_keep_keys,
+    flags_wanted,
+    FLAG_COLUMNS,
 )
 from openavmkit.time_adjustment import enrich_time_adjustment
 from openavmkit.utilities.data import combine_dfs, div_df_z_safe
 from openavmkit.utilities.settings import (
+    get_sales_scrutiny_drops,
     get_fields_categorical,
     get_fields_numeric,
     get_fields_boolean,
@@ -80,7 +87,7 @@ from openavmkit.vertical_equity_study import (
     VerticalEquityStudy
 )
 
-from IPython.display import display
+from openavmkit.utilities.notebook import display
 
 # Basic data stuff
 
@@ -901,6 +908,75 @@ def enrich_sup_spatial_lag(
     return openavmkit.data.enrich_sup_spatial_lag(sup, settings, verbose)
 
 
+def enrich_sup_area_stats(
+    sup: SalesUniversePair, settings: dict, verbose: bool = False
+):
+    """Enrich sales and universe with per-location area-statistic features.
+
+    Area statistics are per-location summary statistics (mean, median, dispersion,
+    dominant category, ...) of user-selected fields, stamped onto every parcel as
+    ``area_stat_<location>_<field>_<stat>`` columns. This is a quantized, group-based
+    counterpart to spatial lag and should be run after cleaning, sales scrutiny, and the
+    canonical train/test split, so invalid sales and test-set prices never enter the
+    statistics.
+
+    Parameters
+    ----------
+    sup : SalesUniversePair
+        SalesUniversePair containing sales and universe DataFrames.
+    settings : dict
+        Settings dictionary.
+    verbose : bool, optional
+        If True, prints progress information.
+
+    Returns
+    -------
+    SalesUniversePair
+        Enriched SalesUniversePair with area-statistic features.
+    """
+    return openavmkit.area_stats.enrich_sup_area_stats(sup, settings, verbose)
+
+
+def report_area_stats(
+    sup: SalesUniversePair,
+    settings: dict,
+    outpath: str = None,
+    threshold: float = 0.1,
+    do_plots: bool = False,
+    verbose: bool = False,
+):
+    """Rank area-stat features by their correlation with sale price.
+
+    Returns a DataFrame ranking every numeric ``area_stat_*`` feature by its correlation
+    with sale price (over valid sales). When ``outpath`` is provided, also writes a
+    Markdown report.
+
+    Parameters
+    ----------
+    sup : SalesUniversePair
+        SalesUniversePair already enriched via :func:`enrich_sup_area_stats`.
+    settings : dict
+        Settings dictionary.
+    outpath : str, optional
+        Output path (without extension) for the Markdown report. If None, no file is
+        written.
+    threshold : float, optional
+        Correlation score threshold. Defaults to 0.1.
+    do_plots : bool, optional
+        If True, render correlation heatmaps. Defaults to False.
+    verbose : bool, optional
+        If True, prints progress information.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Ranked correlation table.
+    """
+    return openavmkit.area_stats.report_area_stats(
+        sup, settings, outpath, threshold, do_plots, verbose
+    )
+
+
 def enrich_sup_streets(sup: SalesUniversePair, settings: dict, verbose: bool = False):
     """Enrich a GeoDataFrame with street network data.
 
@@ -1084,8 +1160,8 @@ def mark_horizontal_equity_clusters_per_model_group_sup(
 def run_sales_scrutiny(
     sup: SalesUniversePair,
     settings: dict,
-    drop_cluster_outliers: bool = False,
-    drop_heuristic_outliers: bool = True,
+    drop_cluster_outliers: bool | None = None,
+    drop_heuristic_outliers: bool | None = None,
     verbose: bool = False,
 ) -> SalesUniversePair:
     """
@@ -1095,6 +1171,11 @@ def run_sales_scrutiny(
     2. Optionally drops manually excluded sales flagged by user
     3. Runs a cluster-based sales scrutiny analysis report
 
+    With ``analysis.sales_scrutiny.write_flags: true``, every sale a check flagged is written
+    to ``out/sales_scrutiny/flags.parquet``, one row per sale and check, with the numbers
+    behind it and whether it was ``kept`` (listed in ``analysis.sales_scrutiny.keep_file``)
+    and ``dropped``. Unset, no flags file is written (and an earlier run's is removed).
+
     Parameters
     ----------
     sup : SalesUniversePair
@@ -1102,9 +1183,11 @@ def run_sales_scrutiny(
     settings : dict
         Configuration settings.
     drop_cluster_outliers : bool, optional
-        If True, drops invalid sales identified through cluster analysis. Defaults to False.
+        If True, drops invalid sales identified through cluster analysis. Defaults to
+        ``analysis.sales_scrutiny.drop.clusters``, else False.
     drop_heuristic_outliers : bool, optional
-        If True, drops invalid sales identified through heuristics. Defaults to True.
+        If True, drops invalid sales identified through heuristics. Defaults to
+        ``analysis.sales_scrutiny.drop.heuristics``, else True.
     verbose : bool, optional
         If True, enables verbose logging. Defaults to False.
 
@@ -1117,11 +1200,18 @@ def run_sales_scrutiny(
     ss = settings.get("analysis", {}).get("sales_scrutiny", {})
     clusters_enabled = ss.get("clusters_enabled", True)
     heuristics_enabled = ss.get("heuristics_enabled", True)
+    drop_clusters, drop_heuristics = get_sales_scrutiny_drops(settings)
+    if drop_cluster_outliers is not None:
+        drop_clusters = drop_cluster_outliers
+    if drop_heuristic_outliers is not None:
+        drop_heuristics = drop_heuristic_outliers
     
     os.makedirs("out/sales_scrutiny/", exist_ok=True)
+    for old in glob.glob("out/sales_scrutiny/**/flags.parquet", recursive=True):
+        os.remove(old)
     
     if heuristics_enabled:
-        sup = run_heuristics(sup, settings, drop_heuristic_outliers, verbose)
+        sup = run_heuristics(sup, settings, drop_heuristics, verbose)
     elif verbose:
         print(f"Skipping sales scrutiny heuristics...")
     
@@ -1129,11 +1219,37 @@ def run_sales_scrutiny(
     
     if clusters_enabled:
         sup = run_sales_scrutiny_per_model_group_sup(
-            sup, settings, drop_cluster_outliers, verbose
+            sup, settings, drop_clusters, verbose
         )
     elif verbose:
         print(f"Skipping clustered sales scrutiny analysis...")
+
+    if flags_wanted(settings):
+        _write_scrutiny_flags(settings, drop_clusters, drop_heuristics)
     return sup
+
+
+def _write_scrutiny_flags(settings: dict, drop_clusters: bool, drop_heuristics: bool) -> None:
+    keep = read_keep_keys(settings)
+    parts = []
+    for path in sorted(glob.glob("out/sales_scrutiny/**/flags.parquet", recursive=True)):
+        if os.path.normpath(path) == os.path.normpath("out/sales_scrutiny/flags.parquet"):
+            continue
+        df = pd.read_parquet(path)
+        if len(df) == 0:
+            continue
+        parts.append(df)
+    if parts:
+        df = pd.concat(parts, ignore_index=True)
+    else:
+        df = pd.DataFrame(columns=["key_sale", "key", "check"])
+    df = df.reindex(columns=list(dict.fromkeys(FLAG_COLUMNS + list(df.columns))))
+    df["bimodal"] = df["bimodal"].astype("boolean")
+    df["kept"] = df["key_sale"].isin(keep) & df["check"].ne("excluded")
+    dropping = df["check"].map(lambda c: True if c == "excluded" else drop_clusters if c == "cluster" else drop_heuristics)
+    flag_only = df["flag_only"].astype("boolean").fillna(False).astype(bool)
+    df["dropped"] = dropping.astype(bool) & ~df["kept"] & ~flag_only
+    df.to_parquet("out/sales_scrutiny/flags.parquet", index=False)
 
 
 def run_sales_scrutiny_per_model_group_sup(
@@ -1468,7 +1584,7 @@ def try_variables(
         If True, generates PDF reports. Defaults to False.
     """
     sup = fill_unknown_values_sup(sup, settings)
-    openavmkit.benchmark.try_variables(sup, settings, verbose, plot, do_report)
+    openavmkit.model_runner.try_variables(sup, settings, verbose, plot, do_report)
 
 
 def try_models(
@@ -1481,8 +1597,9 @@ def try_models(
     run_vacant: bool = True,
     run_ensemble: bool = True,
     do_shaps: bool = False,
-    do_plots: bool = False
-) -> None:
+    do_plots: bool = False,
+    return_results: bool = False,
+) -> dict | None:
     """
     Tries out predictive models on the given SalesUniversePair. Optimized for speed
     and iteration, doesn't finalize results or write anything to disk.
@@ -1496,7 +1613,7 @@ def try_models(
     is true, it will run vacant models as well -- models that only use vacant sales as
     evidence to generate land values.
 
-    This function delegates the model execution to `openavmkit.benchmark.run_models`
+    This function delegates the model execution to `openavmkit.model_runner.run_models`
     with the given settings.
 
     Parameters
@@ -1521,9 +1638,19 @@ def try_models(
         Flag to run SHAP analysis. Defaults to False.
     do_plots : bool, optional
         Flag to plot scatterplots. Defaults to False.
+    return_results : bool, optional
+        Return each model group's results, for a caller that reads them (a front end
+        showing the benchmark, say). They're then held in memory until every group has
+        run; unset, each group's are let go as the next starts. Defaults to False.
+
+    Returns
+    -------
+    dict[str, MultiModelResults] or None
+        With ``return_results``, each model group's results and benchmark, by model
+        group (nothing is written); otherwise None.
     """
 
-    openavmkit.benchmark.run_models(
+    results = openavmkit.model_runner.run_models(
         sup,
         settings,
         save_params,
@@ -1534,8 +1661,10 @@ def try_models(
         run_vacant=run_vacant,
         run_ensemble=run_ensemble,
         do_shaps=do_shaps,
-        do_plots=do_plots
+        do_plots=do_plots,
+        return_results=return_results,
     )
+    return results if return_results else None
 
 
 def _select_outlier_keys(
@@ -1561,55 +1690,14 @@ def _fit_comp_models(
     unit: str,
     is_vacant_only: bool,
 ):
-    """Fit LayeredCompModel(s) on the full sales set for outlier comp-analysis.
+    """Fit LayeredCompModel(s) on the full sales set for outlier comp-analysis (``outliers.fit_comp_models``).
 
     Returns (m_price, m_ppsf_impr, m_ppsf_land, feat_cols). Any model may be None
     if there isn't enough data on its slice."""
-    from layeredcompmodel import LayeredCompModel
-    from openavmkit.modeling import _coerce_categoricals_to_object
+    from openavmkit.outliers import fit_comp_models
 
-    feat_cols = [c for c in ind_vars if c in df_full.columns]
-    if not feat_cols:
-        return None, None, None, []
-
-    df_full = df_full[df_full["sale_price_time_adj"].fillna(0).gt(0)].copy()
-    if len(df_full) < 5:
-        return None, None, None, feat_cols
-
-    # Derive per-impr / per-land time-adj PPSF on the fly if not pre-computed.
-    ppsf_impr_col = f"sale_price_time_adj_per_impr_{unit}"
-    ppsf_land_col = f"sale_price_time_adj_per_land_{unit}"
-    impr_size_col = f"bldg_area_finished_{unit}"
-    land_size_col = f"land_area_{unit}"
-    if ppsf_impr_col not in df_full.columns and impr_size_col in df_full.columns:
-        df_full[ppsf_impr_col] = df_full["sale_price_time_adj"] / df_full[impr_size_col].replace(0, np.nan)
-    if ppsf_land_col not in df_full.columns and land_size_col in df_full.columns:
-        df_full[ppsf_land_col] = df_full["sale_price_time_adj"] / df_full[land_size_col].replace(0, np.nan)
-
-    X_full = _coerce_categoricals_to_object(df_full[feat_cols])
-    y_price = df_full["sale_price_time_adj"].astype(float)
-    m_price = LayeredCompModel(split_metric="mae", n_jobs=1)
-    m_price.fit(X_full, y_price)
-
-    m_ppsf_impr = None
-    if not is_vacant_only and ppsf_impr_col in df_full.columns:
-        df_i = df_full[df_full["vacant_sale"].eq(False) & df_full[ppsf_impr_col].fillna(0).gt(0)]
-        if len(df_i) >= 5:
-            X_i = _coerce_categoricals_to_object(df_i[feat_cols])
-            y_i = df_i[ppsf_impr_col].astype(float)
-            m_ppsf_impr = LayeredCompModel(split_metric="mae", n_jobs=1)
-            m_ppsf_impr.fit(X_i, y_i)
-
-    m_ppsf_land = None
-    if ppsf_land_col in df_full.columns:
-        df_v = df_full[df_full["vacant_sale"].eq(True) & df_full[ppsf_land_col].fillna(0).gt(0)]
-        if len(df_v) >= 5:
-            X_v = _coerce_categoricals_to_object(df_v[feat_cols])
-            y_v = df_v[ppsf_land_col].astype(float)
-            m_ppsf_land = LayeredCompModel(split_metric="mae", n_jobs=1)
-            m_ppsf_land.fit(X_v, y_v)
-
-    return m_price, m_ppsf_impr, m_ppsf_land, feat_cols
+    m = fit_comp_models(df_full, ind_vars, unit, price_field="sale_price_time_adj")
+    return m.price, (None if is_vacant_only else m.impr), m.land, m.features
 
 
 def _build_comp_quality_table(
@@ -1720,13 +1808,13 @@ def identify_outliers(
         print(f"MODEL GROUP = {id}")
 
         # Fit comp-analysis models once per model group (reused across mtypes / pred files).
-        ind_vars_lc = (
-            settings.get("modeling", {})
-            .get("models", {})
-            .get("main", {})
-            .get("lcomp", {})
-            .get("ind_vars", [])
-        )
+        # Resolve lcomp ind_vars with the canonical per-group pattern: narrow models.main to
+        # this model group (falling back to the top-level dict for the legacy/global layout),
+        # then read lcomp's ind_vars (falling back to the group "default" entry).
+        model_entries = settings.get("modeling", {}).get("models", {}).get("main", {})
+        model_entries = model_entries.get(id, model_entries)
+        lc_entry = model_entries.get("lcomp", model_entries.get("default", {}))
+        ind_vars_lc = lc_entry.get("ind_vars", []) if isinstance(lc_entry, dict) else []
         if not isinstance(ind_vars_lc, list):
             ind_vars_lc = []
         comp_models = (None, None, None, [])
@@ -1761,9 +1849,10 @@ def identify_outliers(
                 }
                 dfm = pd.read_csv(path, dtype=dtypes, usecols=usecols)
                 dfm["sale_date"] = pd.to_datetime(dfm["sale_date"])
+                # Outliers are the sales OUTSIDE the [0.75, 1.25] ratio band.
                 dfm = dfm[
-                    dfm["prediction_ratio"].ge(0.75) |
-                    dfm["prediction_ratio"].le(1.25)
+                    dfm["prediction_ratio"].lt(0.75) |
+                    dfm["prediction_ratio"].gt(1.25)
                 ]
                 key_fields = [
                     "key_sale", 
@@ -1966,7 +2055,7 @@ def finalize_models(
     run_main: bool = True,
     run_vacant: bool = True,
     run_ensemble: bool = True,
-) -> None:
+) -> dict:
     """
     Tries out predictive models on the given SalesUniversePair, finalizes results and writes to disk.
 
@@ -1976,7 +2065,7 @@ def finalize_models(
 
     This function iterates over model groups and runs models for main and vacant cases.
 
-    It delegates the model execution to `openavmkit.benchmark.run_models` with the given settings.
+    It delegates the model execution to `openavmkit.model_runner.run_models` with the given settings.
 
     Parameters
     ----------
@@ -1999,11 +2088,11 @@ def finalize_models(
 
     Returns
     -------
-    MultiModelResults
-        The MultiModelResults containing all model results and benchmarks.
+    dict[str, MultiModelResults]
+        Each model group's results and benchmark, by model group.
     """
 
-    openavmkit.benchmark.run_models(
+    return openavmkit.model_runner.run_models(
         sup,
         settings,
         save_params,
@@ -2074,7 +2163,7 @@ def run_models(
     MultiModelResults
         The MultiModelResults containing all model results and benchmarks.
     """
-    return openavmkit.benchmark.run_models(
+    return openavmkit.model_runner.run_models(
         sup,
         settings,
         save_params,
@@ -2238,6 +2327,50 @@ def run_vertical_equity_study(
     )
 
 
+def run_value_field_studies(
+    sup: SalesUniversePair,
+    settings: dict,
+    fields: list[str],
+    location: str = None,
+    start_date: str = None,
+    end_date: str = None,
+    confidence_interval: float = 0.90,
+    outpath: str = "out/studies",
+) -> dict:
+    """Run ratio, vertical-equity and horizontal-equity studies on value fields.
+
+    Studies every model group plus the whole jurisdiction for each field (for
+    example the assessor's current market value), with no modeling required, and
+    writes ``<outpath>/<field>.json``.
+
+    Parameters
+    ----------
+    sup : SalesUniversePair
+        Sales and universe, after the clean stage.
+    settings : dict
+        Settings dictionary.
+    fields : list[str]
+        Universe value fields to study.
+    location : str, optional
+        Location field for grouped vertical-equity quantiles. Defaults to the first
+        available entry of ``field_classification.important.locations``.
+    start_date, end_date : str, optional
+        Sales window. Defaults to the ratio-study look-back window.
+    confidence_interval : float, optional
+        Confidence level for intervals. Defaults to 0.90.
+    outpath : str, optional
+        Output folder. ``None`` writes nothing.
+
+    Returns
+    -------
+    dict
+        Results keyed by field; see :func:`openavmkit.value_studies.run_value_field_studies`.
+    """
+    return openavmkit.value_studies.run_value_field_studies(
+        sup, settings, fields, location=location, start_date=start_date, end_date=end_date,
+        confidence_interval=confidence_interval, outpath=outpath,
+    )
+
 def plot_prediction_vs_sales(
     sup: SalesUniversePair,
     model_group: str,
@@ -2298,8 +2431,10 @@ def _clip_sales_to_use(
 
     val_year = get_valuation_date(settings).year
 
-    from openavmkit.utilities.settings import resolve_use_sales_from
-    use_sales_from_impr, use_sales_from_vacant = resolve_use_sales_from(settings)
+    # Global clip uses the FLOOR (widest window any group needs); per-group narrowing
+    # happens later at the train/test split. See use_sales_from_floor for rationale.
+    from openavmkit.utilities.settings import use_sales_from_floor
+    use_sales_from_impr, use_sales_from_vacant = use_sales_from_floor(settings)
     if use_sales_from_impr is None:
         use_sales_from_impr = val_year - 5
     if use_sales_from_vacant is None:
@@ -2343,6 +2478,10 @@ def _set_locality(nbs, locality: str):
     os.makedirs(f"data/{locality}", exist_ok=True)
 
     os.chdir(f"data/{locality}")
+
+    # The rest of the pipeline assumes these exist; a brand new locality has neither.
+    os.makedirs("in", exist_ok=True)
+    os.makedirs("out", exist_ok=True)
 
     print(f"locality = {locality}")
     print(f"base path = {nbs.base_path}")

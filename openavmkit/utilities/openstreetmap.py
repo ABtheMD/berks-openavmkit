@@ -7,16 +7,88 @@ caching to avoid re-downloading on subsequent runs. Used by the distance
 enrichment (``data.process.enrich.distances``) and the streets enrichment
 (``data.process.enrich.streets``) when ``osm: true`` is configured for a
 feature.
+
+OpenStreetMap's public query servers are often briefly overloaded, so every download
+goes through :func:`osm_download_with_retries`, which waits and tries again.
 """
-from typing import Dict, Tuple
-import pandas as pd
+import time
+from collections.abc import Callable
+from typing import Dict, Tuple, TypeVar
 import geopandas as gpd
 import numpy as np
+import requests
 from shapely.geometry import box
 import osmnx as ox
+from osmnx._errors import InsufficientResponseError, ResponseStatusCodeError
 
 from openavmkit.utilities.cache import check_cache, read_cache, write_cache
 from openavmkit.utilities.data import clean_series
+
+
+T = TypeVar("T")
+
+OSM_DOWNLOAD_ATTEMPTS = 5
+OSM_DOWNLOAD_FIRST_WAIT = 15.0
+
+# How osmnx words "the server answered, and there is nothing there".
+_NOTHING_THERE = ("No matching features", "No data elements")
+
+
+def _is_worth_retrying(error: Exception) -> bool:
+    """Whether a failed OpenStreetMap download may succeed if simply tried again."""
+    if isinstance(error, InsufficientResponseError):
+        # osmnx raises this both for an empty answer, which is final, and for a server
+        # that answers "200 OK" with an error page instead of data, which is not
+        return not str(error).startswith(_NOTHING_THERE)
+    return isinstance(
+        error, (ResponseStatusCodeError, requests.exceptions.RequestException, ConnectionError, TimeoutError)
+    )
+
+
+def osm_download_with_retries(
+    download: Callable[[], T],
+    what: str = "data",
+    attempts: int = OSM_DOWNLOAD_ATTEMPTS,
+    first_wait: float = OSM_DOWNLOAD_FIRST_WAIT,
+) -> T:
+    """Run an OpenStreetMap download, waiting and trying again if the server is busy.
+
+    Only failures that are the server's doing are retried: an error status (such as
+    "502 Bad Gateway" or "504 Gateway Timeout" from an overloaded server), an answer
+    that is not data, or a dropped connection. An answer that there is nothing to
+    download, or any other error, is raised at once.
+
+    Parameters
+    ----------
+    download : Callable
+        Function taking no arguments that performs the download and returns its result.
+    what : str, optional
+        What is being downloaded, for the messages printed between attempts.
+    attempts : int, optional
+        How many times to try in all. Default is 5.
+    first_wait : float, optional
+        Seconds to wait after the first failure. Each later wait is twice the one
+        before: 15, 30, 60 and 120 seconds by default.
+
+    Returns
+    -------
+    T
+        Whatever ``download`` returns.
+    """
+    wait = first_wait
+    for attempt in range(1, attempts + 1):
+        try:
+            return download()
+        except Exception as e:
+            if attempt == attempts or not _is_worth_retrying(e):
+                raise
+            reason = str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__
+            print(
+                f"OpenStreetMap download of {what} failed (attempt {attempt} of {attempts}): "
+                f"{reason}. Trying again in {wait:.0f}s..."
+            )
+            time.sleep(wait)
+            wait *= 2
 
 
 class OpenStreetMapService:
@@ -80,7 +152,11 @@ class OpenStreetMapService:
             }
         elif thing == "rivers":
             return {
-                "water": ["river", "stream"]
+                # "water" tags polygon water *areas*; "waterway" tags the
+                # linestring river/stream features (how rivers are commonly
+                # mapped in OSM). Both are needed for full river coverage.
+                "water": ["river", "stream"],
+                "waterway": ["river", "stream"]
             }
         elif thing == "water":
             return {
@@ -123,7 +199,8 @@ class OpenStreetMapService:
         gdf: gpd.GeoDataFrame = None
     ) -> gpd.GeoDataFrame:
 
-        if not settings.get("enabled", False):
+        # Enabled unless said otherwise, as documented (and as _enrich_df_distances reads it).
+        if not settings.get("enabled", True):
             return gpd.GeoDataFrame()
         
         is_osm = settings.get("osm", False)
@@ -151,15 +228,17 @@ class OpenStreetMapService:
                 # Get from OSM
                 print(f"Getting {thing} from OSM...")
                 tags = self._get_tags(thing, settings)
-                osm_features = ox.features.features_from_polygon(polygon, tags=tags)
+                osm_features = osm_download_with_retries(
+                    lambda: ox.features.features_from_polygon(polygon, tags=tags), thing
+                )
 
                 if osm_features.empty:
                     return gpd.GeoDataFrame()
             else:
                 print(f"Getting {thing} from source file...")
                 osm_features = gdf
-                if "name" not in osm_features:
-                    raise ValueError(f"Geodataframe source for \"{thing}\" distances is missing required field \"name\"!")
+                # A "name" is only needed to tell features apart (store_top); without one they are
+                # named like unnamed OSM features, below.
 
             # Project to UTM for accurate area calculation
             utm_crs = self._get_utm_crs(bbox)
@@ -189,7 +268,12 @@ class OpenStreetMapService:
             # Project back to WGS84
             osm_features_filtered = osm_features_filtered.to_crs("EPSG:4326")
 
-            # Clean up names
+            # Clean up names. osmnx only includes a "name" column when at least one
+            # returned feature carries a name tag; for feature classes that are commonly
+            # unnamed (e.g. riverbank polygons from water=river/stream), the column can be
+            # absent entirely, which previously raised KeyError here. Backfill it.
+            if "name" not in osm_features_filtered.columns:
+                osm_features_filtered["name"] = np.nan
             osm_features_filtered["name"] = osm_features_filtered["name"].fillna(
                 f"unnamed_{thing}"
             )
@@ -205,140 +289,21 @@ class OpenStreetMapService:
             self.features[f"{thing}"] = osm_features_filtered
             self.features[f"{thing}_top"] = osm_features_top
 
-            # write to cache so we can skip on next run
-            write_cache(f"osm/{thing}", osm_features_filtered, settings, "df")
+            # write to cache so we can skip on next run -- must use the same osm_dir
+            # the cache check above reads from, or the cache can never hit
+            write_cache(f"{osm_dir}/{thing}", osm_features_filtered, settings, "df")
 
             return osm_features_filtered
 
         except Exception as e:
+            if gdf is not None:
+                # A file the user supplied: say what's wrong rather than quietly leaving the feature out.
+                raise ValueError(f'Distances to "{thing}" from its source file failed: {e}') from e
             print(f"ERROR in _get_thing: {str(e)}")
             import traceback
 
             print(f"Traceback: {traceback.format_exc()}")
             return gpd.GeoDataFrame()
-
-
-    def calculate_distances(
-        self, gdf: gpd.GeoDataFrame, features: gpd.GeoDataFrame, feature_type: str
-    ) -> pd.DataFrame:
-        """Calculate distances to features, both aggregate and specific top N features.
-
-        Parameters
-        ----------
-        gdf : gpd.GeoDataFrame
-            Parcel GeoDataFrame
-        features : gpd.GeoDataFrame
-            Features GeoDataFrame
-        feature_type : str
-            Type of feature (e.g., 'water', 'park')
-
-        Returns
-        -------
-        pd.DataFrame
-            DataFrame with distances
-        """
-
-        # check if we have already cached this data, AND the settings are the same
-        # construct a unique signature:
-        signature = {"feature_type": feature_type, "features": hash(features.to_json())}
-        if check_cache(
-            f"osm/{feature_type}_distances", signature=signature, filetype="df"
-        ):
-            print("----> using cached distances")
-            # if so return the cached version
-            return read_cache(f"osm/{feature_type}_distances", "df")
-
-        # Project to UTM for accurate distance calculation
-        utm_crs = self._get_utm_crs(gdf.total_bounds)
-        gdf_proj = gdf.to_crs(utm_crs)
-        features_proj = features.to_crs(utm_crs)
-
-        # Initialize dictionary to store all distance calculations
-        distance_data = {}
-
-        # Calculate aggregate distance (distance to nearest feature of any type)
-        distance_data[f"dist_to_{feature_type}_any"] = gdf_proj.geometry.apply(
-            lambda g: features_proj.geometry.distance(g).min()
-        )
-
-        # Calculate distances to top N features if available
-        if f"{feature_type}_top" in self.features:
-            top_features = self.features[f"{feature_type}_top"]
-            for _, feature in top_features.iterrows():
-                feature_name = feature["name"]
-                feature_geom = feature.geometry
-                feature_proj = gpd.GeoSeries([feature_geom]).to_crs(utm_crs)[0]
-
-                distance_data[f"dist_to_{feature_type}_{feature_name}"] = (
-                    gdf_proj.geometry.apply(lambda g: feature_proj.distance(g))
-                )
-
-        # write to cache so we can skip on next run
-        write_cache(f"osm/{feature_type}_distances", signature, distance_data, "df")
-
-        # Create DataFrame from all collected distances at once
-        return pd.DataFrame(distance_data, index=gdf.index)
-
-
-    def enrich_parcels(
-        self,
-        gdf: gpd.GeoDataFrame,
-        settings: Dict
-    ) -> Dict[str, gpd.GeoDataFrame]:
-        """Get OpenStreetMap features and prepare them for spatial joins. Returns a
-        dictionary of feature dataframes for use by data.py's spatial join logic.
-
-        Parameters
-        ----------
-        gdf : gpd.GeoDataFrame
-            Parcel GeoDataFrame (used for bbox)
-        settings : dict
-            Settings for enrichment
-
-        Returns
-        -------
-        dict[str, gpd.GeoDataFrame]
-            Dictionary of feature dataframes
-        """
-        # Get the bounding box of the GeoDataFrame
-        bbox = gdf.total_bounds
-
-        # Dictionary to store all dataframes
-        dataframes = {}
-
-        # Process each feature type based on settings
-        if settings.get("water_bodies", {}).get("enabled", False):
-            water_bodies = self.get_features(bbox, "water_bodies", settings["water_bodies"])
-            if not water_bodies.empty:
-                # Store both the main and top features in dataframes
-                dataframes["water_bodies"] = self.features["water_bodies"]
-                dataframes["water_bodies_top"] = self.features["water_bodies_top"]
-
-        if settings.get("transportation", {}).get("enabled", False):
-            transportation = self.get_features(bbox, "transportation", settings["transportation"])
-            if not transportation.empty:
-                dataframes["transportation"] = self.features["transportation"]
-                dataframes["transportation_top"] = self.features["transportation_top"]
-
-        if settings.get("educational", {}).get("enabled", False):
-            institutions = self.get_features(bbox, "educational", settings["educational"])
-            if not institutions.empty:
-                dataframes["educational"] = self.features["educational"]
-                dataframes["educational_top"] = self.features["educational_top"]
-
-        if settings.get("parks", {}).get("enabled", False):
-            parks = self.get_features(bbox, "parks", settings["parks"])
-            if not parks.empty:
-                dataframes["parks"] = self.features["parks"]
-                dataframes["parks_top"] = self.features["parks_top"]
-
-        if settings.get("golf_courses", {}).get("enabled", False):
-            golf_courses = self.get_features(bbox, "golf_courses", settings["golf_courses"])
-            if not golf_courses.empty:
-                dataframes["golf_courses"] = self.features["golf_courses"]
-                dataframes["golf_courses_top"] = self.features["golf_courses_top"]
-
-        return dataframes
 
 
 def init_service_openstreetmap(settings: Dict = None) -> OpenStreetMapService:

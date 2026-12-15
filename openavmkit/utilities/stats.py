@@ -19,7 +19,6 @@ assumptions beyond what each function declares.
 """
 import warnings
 import math
-import polars as pl
 import statsmodels.api as sm
 import pandas as pd
 import numpy as np
@@ -33,7 +32,8 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.tools.sm_exceptions import MissingDataError
 
 from openavmkit.utilities.data import div_series_z_safe
-from openavmkit.utilities.settings import get_fields_boolean, get_fields_categorical, _get_max_ratio_study_trim, get_look_back_dates
+from openavmkit.utilities.notebook import display
+from openavmkit.utilities.settings import get_fields_boolean, get_fields_categorical, get_max_ratio_study_trim, get_look_back_dates
 
 
 def calc_chds(df_in: pd.DataFrame, field_cluster: str, field_value: str) -> pd.Series:
@@ -81,20 +81,22 @@ def calc_chds(df_in: pd.DataFrame, field_cluster: str, field_value: str) -> pd.S
     return df["chd"]
 
 
-def quick_median_chd_pl(
-    df: pl.DataFrame, field_value: str, field_cluster: str
-) -> float:
+def quick_median_chd(df: pd.DataFrame, field_value: str, field_cluster: str) -> float:
     """
-    Calculate the median CHD for groups in a Polars DataFrame.
+    Calculate the median CHD across the clusters of a DataFrame.
 
-    This function filters out missing values for the given value field, groups the data
-    by the specified cluster field, computes COD for each group, and returns the median
-    COD value.
+    This function filters out missing and non-positive values for the given value field,
+    groups the rest by the specified cluster field, computes each cluster's COD, and
+    returns the median of those CODs. Rows with a missing cluster ID form a cluster of
+    their own.
+
+    Vectorised: every cluster's median and mean absolute deviation come from one groupby,
+    rather than a loop over the clusters.
 
     Parameters
     ----------
-    df : pl.DataFrame
-        Input Polars DataFrame.
+    df : pd.DataFrame
+        Input DataFrame (only ``field_value`` and ``field_cluster`` are read).
     field_value : str
         Name of the field containing values for COD calculation.
     field_cluster : str
@@ -103,20 +105,25 @@ def quick_median_chd_pl(
     Returns
     -------
     float
-        The median COD value across all groups.
+        The median COD value across all clusters (NaN if no value is left).
     """
-    # Filter out rows with missing values for field_value.
-    df = df.filter(~pd.isna(df[field_value]))
-    df = df.filter(df[field_value].gt(0))
+    sub = df[[field_cluster, field_value]]
+    sub = sub[sub[field_value].notna() & sub[field_value].gt(0)]
+    if sub.empty:
+        return float("nan")
 
-    chds = df.group_by(field_cluster).agg(pl.col(field_value).alias("values"))
+    def by_cluster(frame: pd.DataFrame):
+        return frame.groupby(field_cluster, sort=False, dropna=False, observed=True)
 
-    # Apply the calc_cod function to each group (the list of values)
-    chd_values = np.array([calc_cod(group.to_numpy()) for group in chds["values"]])
-
-    # Calculate the median of the CHD values
-    median_chd = float(np.median(chd_values))
-    return median_chd
+    # Each value's distance from its cluster's median; COD = mean distance / median * 100.
+    # Values are all positive here, so no cluster's median is zero (calc_cod's special cases).
+    median = by_cluster(sub)[field_value].transform("median")
+    sub = sub.assign(_abs_dev=(sub[field_value] - median).abs())
+    per_cluster = by_cluster(sub).agg(
+        _mean_abs_dev=("_abs_dev", "mean"), _median=(field_value, "median")
+    )
+    chds = per_cluster["_mean_abs_dev"] / per_cluster["_median"] * 100
+    return float(np.median(chds.to_numpy()))
 
 
 def calc_cod(values: np.ndarray) -> float:
@@ -293,6 +300,50 @@ def calc_cod_bootstrap(
     return median_cod, lower_bound, upper_bound
 
 
+def calc_mki(predictions: np.ndarray, ground_truth: np.ndarray) -> float:
+    """
+    Calculate the Modified Kakwani Index (MKI) of vertical equity.
+
+    The concentration index of assessments (their Gini coefficient with the parcels ordered by sale price) over the
+    Gini coefficient of sale prices (IAAO Standard on Ratio Studies, exposure draft May 2026, Appendix F; Quintos
+    2020). 1 is vertical equity; under 1, regressive; over 1, progressive. Some consider 0.95 to 1.05 optimal for
+    low-variability strata, 0.90 to 1.10 for higher-variability or small ones.
+
+    Parameters
+    ----------
+    predictions : numpy.ndarray
+        Assessed (or predicted) values.
+    ground_truth : numpy.ndarray
+        Sale prices.
+
+    Returns
+    -------
+    float
+        The MKI; NaN with fewer than 2 observations or no spread in prices.
+    """
+    a = np.asarray(predictions, dtype=float)
+    p = np.asarray(ground_truth, dtype=float)
+    ok = np.isfinite(a) & np.isfinite(p)
+    a, p = a[ok], p[ok]
+    n = len(p)
+    if n < 2:
+        return float("nan")
+    order = np.argsort(p, kind="stable")
+    a, p = a[order], p[order]
+    rank = np.arange(1, n + 1)
+
+    def gini(x: np.ndarray) -> float:
+        total = np.sum(x)
+        if total == 0:
+            return float("nan")
+        return (2 * np.sum(x * rank) / total - (n + 1)) / n
+
+    g_price = gini(p)
+    if not np.isfinite(g_price) or g_price == 0:
+        return float("nan")
+    return float(gini(a) / g_price)
+
+
 def calc_prd(predictions: np.ndarray, ground_truth: np.ndarray) -> float:
     """
     Calculate the Price Related Differential (PRD).
@@ -451,6 +502,93 @@ def trim_outliers(
 
     return trimmed
 
+# z for a two-tailed interval, per Appendix D.2 ("For a 90% confidence interval,
+# replace 1.96 with 1.645").
+_MEDIAN_CI_Z = {0.90: 1.645, 0.95: 1.96}
+
+
+def calc_median_confidence_interval(
+    values: np.ndarray, confidence: float = 0.90
+) -> tuple[float, float]:
+    """Confidence interval around a sample MEDIAN, per the IAAO exposure draft.
+
+    Implements Appendix D.2 of the Standard on Ratio Studies (Exposure Draft, May
+    2026): rank the values ascending, take the offset
+
+        j = z * sqrt(n) / 2        (n odd)
+        j = z * sqrt(n) / 2 + 0.5  (n even)
+
+    rounded up, then count j ranks up and down the array from the median.
+
+    This is a NONPARAMETRIC, order-statistic interval, not a t-interval around the
+    mean. D.2 opens by saying why: "Unlike the mean, the median confidence interval
+    does not depend on the assumption of a normal distribution, and it is not nearly
+    as affected by outlier ratios." Ratio distributions are routinely skewed, so the
+    distinction changes answers rather than decorating them.
+
+    Appendix D.4 gives an alternative binomial (Clapp, 1989) table for n <= 30, but
+    the VEI does not use it: E.1 Step 4 points at D.2 specifically, and the worked
+    example in E.4 confirms it -- with quartiles of 13 and 14 sales, the published
+    bounds are the bare order statistics D.2 selects, not D.4's interpolated ones.
+
+    Parameters
+    ----------
+    values : np.ndarray
+        Sample values (e.g. assessment ratios). NaNs are dropped.
+    confidence : float, optional
+        Confidence level; 0.90 (the VEI's) or 0.95.
+
+    Returns
+    -------
+    tuple[float, float]
+        (lower, upper), both NaN for an empty sample. The bounds saturate at the
+        smallest and largest observations when j reaches past the ends of the array,
+        which is what a small sample can honestly support.
+
+    Raises
+    ------
+    ValueError
+        If `confidence` is neither 0.90 nor 0.95.
+    """
+    z = None
+    for level, zz in _MEDIAN_CI_Z.items():
+        if np.isclose(confidence, level):
+            z = zz
+            break
+    if z is None:
+        raise ValueError(
+            f"calc_median_confidence_interval supports confidence levels "
+            f"{sorted(_MEDIAN_CI_Z)}; got {confidence!r}"
+        )
+
+    v = np.asarray(values, dtype=float)
+    v = v[~np.isnan(v)]
+    n = v.size
+    if n == 0:
+        return float("nan"), float("nan")
+
+    r = np.sort(v)  # r[0] is rank 1
+
+    j = z * math.sqrt(n) / 2.0
+    if n % 2 == 0:
+        j += 0.5
+    j = math.ceil(j)
+
+    if n % 2 == 1:
+        # Median is the single central rank; step j either side of it.
+        median_rank = (n + 1) // 2
+        lo_rank, hi_rank = median_rank - j, median_rank + j
+    else:
+        # Median falls between ranks n/2 and n/2 + 1. Counting j ranks outward from
+        # each of those two central observations (inclusive) is what reproduces the
+        # published example: n=14, j=4 gives ranks 4 and 11.
+        lo_rank, hi_rank = (n // 2) - j + 1, (n // 2) + j
+
+    lo_rank = max(1, min(n, lo_rank))
+    hi_rank = max(1, min(n, hi_rank))
+    return float(r[lo_rank - 1]), float(r[hi_rank - 1])
+
+
 def trim_outliers_mask(
     values: np.ndarray,
     max_percent: float = 0.10,
@@ -575,20 +713,26 @@ def calc_prb(
     median_ratio = np.median(ratios)
 
     left = (ratios - median_ratio) / median_ratio
-    right = np.log2(preds / median_ratio + truth)
+    # IAAO value proxy: the average of the median-ratio-adjusted prediction and the
+    # sale price. The 0.5 factor is a constant shift under log2, so it moves the
+    # intercept only and leaves PRB (the slope) unchanged.
+    right = np.log2((preds / median_ratio + truth) * 0.5)
     right = sm.add_constant(right, has_constant='add')   # adds intercept term
 
     # 4. Fit model + CI -------------------------------------------------------
     with np.errstate(all="ignore"):  # silence harmless internal numpy warnings
         model = sm.OLS(left, right).fit()
 
+    # add_constant prepends the intercept, so params[0] is the constant and
+    # params[1] is the slope. PRB is the SLOPE: the rate at which the percentage
+    # deviation from the median ratio changes with value.
     # Guard against degenerate fit (rare but better to be explicit)
-    if model.df_resid <= 0 or not np.isfinite(model.params[0]):
+    if model.df_resid <= 0 or len(model.params) < 2 or not np.isfinite(model.params[1]):
         return np.nan, np.nan, np.nan
 
-    prb = float(model.params[0])
+    prb = float(model.params[1])
     prb_lower, prb_upper = (
-        model.conf_int(alpha=1.0 - confidence_interval)[0].tolist()
+        model.conf_int(alpha=1.0 - confidence_interval)[1].tolist()
     )
 
     return prb, prb_lower, prb_upper
@@ -660,7 +804,9 @@ def _order_by_target_corr(corr: pd.DataFrame, target_col: str | None = None) -> 
 def calc_correlations(
     X: pd.DataFrame,
     threshold: float = 0.1,
-    do_plots: bool = False
+    do_plots: bool = False,
+    min_strength: float | None = None,
+    overlap: bool = True,
 ) -> dict:
     """
     Calculate correlations and iteratively drop variables with low combined scores.
@@ -679,14 +825,28 @@ def calc_correlations(
         value will be dropped. Defaults to 0.1.
     do_plots : bool, optional
         If True, plot the initial and final correlation heatmaps. Defaults to False.
+    min_strength : float or None, optional
+        A first pass: variables whose correlation with the target (the first column) is
+        weaker than this, in absolute value, are dropped before anything else, so they
+        neither get a combined score nor lower the others' clarity. None (the default)
+        skips it.
+    overlap : bool, optional
+        Whether overlap counts: a variable's overlap with the others lowers its score (its
+        clarity, squared), and one more correlated with a stronger variable than with the
+        target is dropped. False: the score is its correlation with the target alone and
+        nothing is dropped for overlapping; overlap is left to another test (VIF). Defaults
+        to True.
 
     Returns
     -------
     dict
-        Dictionary with two keys:
+        Dictionary with keys:
 
         - "initial": pandas.Series of combined scores from the first iteration.
         - "final": pandas.Series of combined scores after dropping low-scoring variables.
+        - "bad_vars": variables dropped (null correlations, and overlaps).
+        - "weak": variables dropped by the first pass (``min_strength``), if any.
+        - "matrix": the correlation matrix of every variable, the target first.
     """
     X = X.copy()
     first_run = None
@@ -707,6 +867,16 @@ def calc_correlations(
     corr_full = X.corr()
     remaining = list(X.columns)
 
+    # First pass (opt-in): no correlation with the target at all, out before the scores are worked out.
+    weak = []
+    if min_strength is not None and len(remaining) > 1:
+        to_target = corr_full[remaining[0]].abs()
+        weak = [c for c in remaining[1:] if not (to_target[c] >= min_strength)]
+        remaining = [c for c in remaining if c not in weak]
+        if len(remaining) < 2:
+            empty = pd.DataFrame(columns=["variable", "corr_strength", "corr_clarity", "corr_score"])
+            return {"initial": empty, "final": empty, "bad_vars": bad_vars, "weak": weak, "matrix": corr_full}
+
     # Keep a copy of the *initial* ordered corr for plotting later
     naive_corr_for_plot = None  # <--- NEW
 
@@ -725,10 +895,13 @@ def calc_correlations(
 
         strength = naive_corr.iloc[:, 0].abs().iloc[1:]
 
-        clarity = 1 - (
-            (naive_corr_sans_target.abs().sum(axis=1) - 1.0)
-            / (len(naive_corr_sans_target.columns) - 1)
-        )
+        if overlap:
+            clarity = 1 - (
+                (naive_corr_sans_target.abs().sum(axis=1) - 1.0)
+                / (len(naive_corr_sans_target.columns) - 1)
+            )
+        else:  # judged on the relation to the target alone; overlap is left to another test (VIF)
+            clarity = pd.Series(1.0, index=naive_corr_sans_target.index)
 
         score = strength * clarity * clarity
 
@@ -771,8 +944,9 @@ def calc_correlations(
     )
     
     all_dropped = []
-    
-    for current_variable in ordered_by_target:
+
+    # Without overlap, a variable more related to another than to the target stays: VIF judges overlap.
+    for current_variable in ordered_by_target if overlap else []:
         if current_variable not in remaining:
             continue
 
@@ -804,10 +978,13 @@ def calc_correlations(
 
     naive_corr_sans_target = naive_corr.iloc[1:, 1:]
     strength = naive_corr.iloc[:, 0].abs().iloc[1:]
-    clarity = 1 - (
-        (naive_corr_sans_target.abs().sum(axis=1) - 1.0)
-        / (len(naive_corr_sans_target.columns) - 1)
-    )
+    if overlap:
+        clarity = 1 - (
+            (naive_corr_sans_target.abs().sum(axis=1) - 1.0)
+            / (len(naive_corr_sans_target.columns) - 1)
+        )
+    else:
+        clarity = pd.Series(1.0, index=strength.index)
     score = strength * clarity * clarity
 
     data = {"corr_strength": strength, "corr_clarity": clarity, "corr_score": score}
@@ -832,7 +1009,7 @@ def calc_correlations(
     if do_plots:
         plot_correlation(final_corr, "Correlation of Variables (final)")
 
-    return {"initial": first_run, "final": df_score, "bad_vars": bad_vars}
+    return {"initial": first_run, "final": df_score, "bad_vars": bad_vars, "weak": weak, "matrix": corr_full}
 
 
 def plot_correlation(corr: pd.DataFrame, title: str = "Correlation of Variables") -> None:
@@ -951,6 +1128,8 @@ def calc_representation(
     )
     
     result = result.sort_values(by="univ_pct_gt0", ascending=False)
+    # The shares as numbers, before they're formatted for display.
+    raw = result[["name", "sales_pct_gt0", "univ_pct_gt0"]].copy()
     
     unrepresented_vars = result[
         result["sales_pct_gt0"].le(0) |
@@ -976,7 +1155,8 @@ def calc_representation(
     
     return {
         "bad_vars": unrepresented_vars,
-        "df": result
+        "df": result,
+        "raw": raw,
    }
 
 
@@ -1078,6 +1258,17 @@ def calc_elastic_net_regularization(
             UserWarning,
         )
         X = X.fillna(X.median(numeric_only=True))
+
+    # A column with no value at all has no median to fill it with: it can't be tested, so it's dropped (and said),
+    # rather than failing the whole fit.
+    empty = list(X.columns[X.isnull().all()])
+    if empty:
+        import warnings
+        warnings.warn(
+            f"calc_elastic_net_regularization: {empty} have no values at all; left out of the ElasticNet step.",
+            UserWarning,
+        )
+        X = X.drop(columns=empty)
 
     # Standardize the features
     scaler = StandardScaler()
@@ -1634,6 +1825,42 @@ def calc_cross_validation_score(
     float
         The mean cross-validated mean squared error.
     """
+    # Impute NaN with column medians, matching calc_elastic_net_regularization,
+    # calc_p_values_recursive_drop, calc_t_values_recursive_drop and
+    # calc_vif_recursive_drop.
+    #
+    # Without this, sklearn raises "Input X contains NaN" inside each affected fold.
+    # cross_val_score does not propagate that as an exception -- it records NaN for the
+    # failed folds and warns -- so the `except ValueError` below never fires and this
+    # returns NaN. The caller in model_runner.get_variable_recommendations then does
+    # `if cv_score < best_score`, and `nan < x` is always False, so best_variables is
+    # never updated: the cross-validation refinement silently does nothing on any
+    # dataset with a NaN anywhere in X. Real assessment data routinely has some.
+    if isinstance(X, pd.DataFrame):
+        if X.isnull().values.any():
+            warnings.warn(
+                f"calc_cross_validation_score: NaN detected in "
+                f"{list(X.columns[X.isnull().any()])}. "
+                "Imputing with column medians for the cross-validation step only.",
+                UserWarning,
+            )
+            # A column that is entirely NaN has no median, so the fill leaves it NaN
+            # and we would be right back to the silent-NaN failure above. It carries
+            # no signal either way, so flatten it to 0 and let the fit proceed.
+            X = X.fillna(X.median(numeric_only=True)).fillna(0.0)
+    else:
+        X = np.asarray(X, dtype=float)
+        if np.isnan(X).any():
+            warnings.warn(
+                "calc_cross_validation_score: NaN detected in X. "
+                "Imputing with column medians for the cross-validation step only.",
+                UserWarning,
+            )
+            medians = np.nanmedian(X, axis=0)
+            # An all-NaN column has no median; fall back to 0 so the fit can proceed.
+            medians = np.where(np.isnan(medians), 0.0, medians)
+            X = np.where(np.isnan(X), medians, X)
+
     model = LinearRegression()
     # Use negative MSE and negate it to return positive MSE
     try:
