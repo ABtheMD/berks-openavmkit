@@ -565,6 +565,53 @@ county stack to $615.
   agrees with the other market bases: "vulnerable areas and homeowners gain; commercial
   and vacant land pay more."
 
+## 5a. How much the result depends on commercial land
+
+LYCD covers residential and farm land only. Commercial, industrial and apartment parcels
+keep the assessor's 1994 land split, scaled to market: land is 30.1% of their improved
+modeled value. This section checks whether sales could do better, and how far the LVT
+result moves if that share is wrong (`_ci_land_check.py`, checked 2026-12-16).
+
+**The vacant sales can't beat the assessor here.** Berks has 66 valid vacant commercial
+and industrial sales (53 commercial, 13 industrial; median $261k, 2.6 acres), against
+337 for residential. Every method tried does worse on them than the assessor:
+
+| Method (scored on the 66 sales) | Sales | Median error | Value ÷ price | COD | Correlation |
+|---|---|---|---|---|---|
+| **Assessor land ÷ CLR** | 65 | **50.6%** | 0.87 | 55.7 | **0.85** |
+| Commercial vacant-sale model (its own training sales) | 43 | 63.1% | 0.83 | 59.3 | 0.72 |
+| LYCD-style, neighbourhood home price, out of fold | 66 | 71.0% | 1.17 | 69.7 | 0.70 |
+| LYCD-style, residential size curve, out of fold | 66 | 69.1% | 1.12 | 67.2 | 0.70 |
+| One county price, no location, out of fold | 66 | 69.9% | 0.96 | 71.5 | 0.73 |
+| Kolbe–Yatchew commercial (its own calibration) | 39 | 69.7% | 0.48 | 81.4 | 0.66 |
+
+The assessor's 0.85 correlation is unusually high for 1994 values. A likely reason,
+not tested: newly split commercial lots are assessed close to the price they just sold
+for, which would flatter the assessor on exactly these sales. Even so, nothing here
+supports replacing it, so the LVT scenarios keep it.
+
+**How much it matters.** Pure LVT (S4L land, county + school + municipal, Clean & Green
+held out), re-solved with improved commercial, industrial and apartment land scaled up or
+down. Median % change in bill against today:
+
+| Commercial land vs today | SVI Q5 | Reading SD | Homesteads | Residential | Commercial | Industrial |
+|---|---|---|---|---|---|---|
+| Half (15%) | −19.5% | −17.8% | −4.0% | −5.9% | +40.4% | −51.1% |
+| Three-quarters (23%) | −29.4% | −28.8% | −11.1% | −13.4% | +89.9% | −35.1% |
+| **Today (30%)** | **−37.1%** | **−37.3%** | **−17.0%** | **−19.4%** | **+131.1%** | **−20.8%** |
+| One and a quarter (38%) | −43.1% | −43.9% | −22.1% | −24.5% | +160.8% | −8.5% |
+| One and a half (45%) | −47.7% | −48.9% | −26.2% | −28.7% | +175.9% | +0.0% |
+
+- **The direction holds across the whole range:** vulnerable areas, Reading and
+  homeowners pay less; commercial pays more.
+- **The size doesn't.** Each quarter-step in commercial land moves the most vulnerable
+  fifth's saving by 5–10 points. Halving commercial land halves the residential gains.
+  Quote the S4L figures as resting on the 1994 commercial split.
+- **A land-residual estimate is the next check if one is needed:** market value minus the
+  depreciated building cost, using Tyler's commercial cost tables from the Beaver County
+  files. It can't be tested on vacant sales either, so it would be a cross-check on the
+  30%, not a proven replacement.
+
 ## 6. Limitations
 
 - **Residential vacant-sale evidence cannot fully tell the methods apart.** On 60 held-out
@@ -591,6 +638,9 @@ county stack to $615.
   pure-LVT purist would separate them.
 - The scorecard's residential PRB moved from −0.083 to −0.127. Re-check it after the next
   full model run.
+- **Commercial, industrial and apartment land keep the 1994 split** (30% of improved
+  value). Vacant sales can't improve on it, and the S4L gains scale roughly with it
+  (section 5a).
 - **Homestead exclusions are not modeled** county-wide, so homestead bills are
   overstated by the excluded assessment × mills in every scenario alike. Bills use 2026
   county and municipal mills and FY2025-26 school mills; 13 parcels whose school code
@@ -609,6 +659,7 @@ python scripts/berks2/_lycd_workbook.py      # workbook + CompGrid + recalc chec
 python scripts/berks2/_guard_predictions.py  # guard v11
 python scripts/berks2/_assessment_scorecard.py
 python scripts/berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-summary.csv (§5 table)
+python scripts/berks2/_ci_land_check.py      # 5a: commercial land scores + LVT sensitivity
 python scripts/berks2/_fresh_sales_test.py   # 2b; needs in/refresh-2026-12/ pull
 python scripts/berks2/_lycd_smooth_variants.py   # 2c variant table
 python scripts/berks2/_lycd_smoothness.py                # 2c border check

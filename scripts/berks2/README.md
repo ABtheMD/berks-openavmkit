@@ -19,10 +19,11 @@ with `PYTHONIOENCODING=utf-8` on Windows.
 | `_guard_predictions.py` | Vacant-land guard: caps vacant parcels at LYCD land |
 | `_assessment_scorecard.py` | County ratio-study scorecard |
 | `_lvt_shift.py` | LVT scenarios; needs the LVTShift clone beside this repo or `LVTSHIFT_PATH` |
-| `_ky_land.py` | Kolbe–Yatchew land estimates (the 25% anchor) |
+| `_ky_land.py` | Kolbe–Yatchew land estimates (the S4k LVT scenario; not the 25% anchor) |
 | `_land_silver_checks.py`, `_buildable_check.py`, `_dense_vacant_profile.py`, `_dense_vacant_fit.py` | Report section 2a checks (run the profile before the fit) |
 | `_fresh_sales_test.py` | Section 2b check on sales after the data pull |
 | `_lycd_smoothness.py`, `_lycd_smooth_variants.py` | Section 2c border checks |
+| `_ci_land_check.py` | Section 5a: commercial land on vacant sales + LVT sensitivity (after `_lvt_shift`) |
 
 Order for a full rebuild: `_ky_land` → `_lycd_land` → `_lycd_comp_support` →
 `_guard_predictions` → `_assessment_scorecard` → `_lvt_shift` → `_lycd_workbook`; the
