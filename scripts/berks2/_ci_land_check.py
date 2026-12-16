@@ -5,6 +5,7 @@ Part 1 scores land methods on the valid vacant commercial + industrial sales (la
 parcel). Part 2 re-solves pure LVT (S4L land, county + school + municipal, Clean & Green
 held out) with improved commercial / industrial / apartment land scaled by 0.5-1.5x,
 clipped at the parcel's modeled value, and reports the median % bill change per lens.
+Homestead relief is credited as in _lvt_shift.py (run that first).
 
 Outputs: out/land/ci-vacant-sales.parquet, out/land/ci-land-check.json
 """
@@ -87,17 +88,23 @@ b["cg"] = b.cg_lens.eq("clean&green")
 
 
 def pure_lvt(land):
-    """Revenue-neutral land-only bills per jurisdiction; C&G parcels keep today's bill."""
-    bill = pd.Series(0.0, index=b.index)
-    for grp, mills in [(pd.Series("county", index=b.index), pd.Series(COUNTY_MILLS, index=b.index)),
-                       (b.school_district, b.school_mills), (b.muni, b.muni_mills)]:
+    """Revenue-neutral land-only bills per jurisdiction; C&G parcels keep today's bill.
+    Homestead relief (hs_relief, from _lvt_shift) is credited against the school part."""
+    parts = {}
+    for name, grp, mills in [("county", pd.Series("county", index=b.index),
+                              pd.Series(COUNTY_MILLS, index=b.index)),
+                             ("school", b.school_district, b.school_mills),
+                             ("muni", b.muni, b.muni_mills)]:
+        bill = pd.Series(0.0, index=b.index)
         cur = b.assr_market_value * mills / 1000
         for _, idx in grp.groupby(grp).groups.items():
             ex = b.loc[idx, "cg"]
             l = land[idx].where(~ex, 0.0)
             R = cur[idx][~ex].sum()
             bill[idx] += np.where(ex, cur[idx], R * l / l.sum() if l.sum() > 0 else 0.0)
-    return bill
+        parts[name] = bill
+    credit = np.minimum(b.hs_relief, parts["school"])
+    return parts["county"] + parts["school"] + parts["muni"] - credit
 
 
 base = pure_lvt(b.land_L)

@@ -496,7 +496,17 @@ Green held out. **Municipal taxes were added on 2026-12-16** ($99.0M a year, fro
 county's 2026 rate sheet by tax district; 72 of 74 municipalities levy one, median 4.8
 mills, Reading city 19.2). Each municipal levy is solved revenue-neutral within its own
 municipality, like each school levy within its district. Run with `MUNI=0`, the script
-reproduces the earlier school + county results exactly. The aggregate land share on the S4L basis is 32.0%.
+reproduces the earlier school + county results exactly.
+
+**Homestead exclusions were added the same day.** Each of the 73,265 approved homesteads
+gets its school district's state property-tax relief, from the state education
+department's 2025-26 estimate per homestead ($227 in Governor Mifflin to $731 in
+Reading), as a fixed credit against its school tax. That's $27.5M today, so bills net to
+$846.1M. The state pays the relief, so each levy is still solved on gross tax and the
+same credit follows the homestead into every scenario, capped at its school tax. Under
+S4L the cap leaves $1.2M unused, because some homes' school tax drops below their credit;
+a district would in practice spread that to its other homesteads. Run with `HS=0`, the
+script reproduces the results without relief exactly. The aggregate land share on the S4L basis is 32.0%.
 
 Median % change in bill vs today, with the share paying less in parentheses. This run uses
 the same model values for every scenario; S4L and S4Ls were re-run on 2026-12-15 with the
@@ -504,49 +514,51 @@ neighbourhood-price land. The town-table S4L is kept for comparison.
 
 | Lens | S4 assessor split | S4v vacant model | S4k K–Y | **S4L LYCD** | S4Ls (split only) | S4L town table† |
 |---|---|---|---|---|---|---|
-| SVI Q5 (most vulnerable) | +14.4% (37%) | −30.7% (77%) | −36.1% (78%) | **−37.1% (79%)** | −38.6% (80%) | +0.5% (49%) |
-| SVI Q1 (least vulnerable) | +0.0% (49%) | −1.1% (53%) | −34.0% (76%) | **−2.6% (53%)** | −3.9% (54%) | −6.1% (56%) |
-| Reading SD | +11.0% (41%) | −36.6% (80%) | −35.1% (79%) | **−37.3% (81%)** | −38.9% (81%) | +1.8% (48%) |
-| Rest of county | +3.7% (42%) | −5.4% (58%) | −34.3% (76%) | **−9.5% (58%)** | −10.8% (59%) | −7.1% (57%) |
-| Tenant-occupied | +16.9% (33%) | +0.0% (50%) | −9.5% (55%) | **+0.0% (48%)** | +0.0% (49%) | +4.5% (39%) |
-| Homesteads | +0.0% (48%) | −10.3% (67%) | −39.6% (87%) | **−17.0% (66%)** | −18.3% (67%) | −11.9% (63%) |
-| Residential | +5.8% (44%) | −12.1% (67%) | −38.2% (84%) | **−19.4% (67%)** | −20.7% (68%) | −9.6% (60%) |
-| Vacant | +241.6% (5%) | +279.5% (5%) | +560.3% (4%) | **+235.3% (6%)** | +307.3% (5%) | +223.5% (7%) |
-| Commercial | +73.5% (26%) | +113.8% (21%) | +229.6% (11%) | **+131.1% (20%)** | +126.8% (20%) | +111.4% (21%) |
+| SVI Q5 (most vulnerable) | +15.5% (37%) | −31.8% (77%) | −36.5% (78%) | **−38.1% (80%)** | −39.6% (80%) | +0.5% (49%) |
+| SVI Q1 (least vulnerable) | +0.0% (49%) | −1.2% (53%) | −35.5% (76%) | **−2.8% (53%)** | −4.1% (54%) | −6.1% (56%) |
+| Reading SD | +12.1% (40%) | −38.4% (80%) | −35.3% (78%) | **−38.4% (81%)** | −40.0% (81%) | +1.8% (48%) |
+| Rest of county | +3.8% (42%) | −5.6% (58%) | −35.9% (76%) | **−9.9% (58%)** | −11.3% (59%) | −7.1% (57%) |
+| Tenant-occupied | +17.2% (33%) | +0.0% (50%) | −9.6% (55%) | **+0.0% (48%)** | +0.0% (49%) | +4.5% (39%) |
+| Homesteads | +0.0% (48%) | −11.1% (67%) | −42.5% (87%) | **−18.4% (66%)** | −19.7% (67%) | −11.9% (63%) |
+| Residential | +6.2% (44%) | −12.6% (67%) | −39.7% (84%) | **−20.3% (67%)** | −21.6% (68%) | −9.6% (60%) |
+| Vacant | +241.6% (5%) | +279.6% (5%) | +560.3% (4%) | **+235.3% (6%)** | +307.3% (5%) | +223.5% (7%) |
+| Commercial | +73.8% (26%) | +114.3% (21%) | +229.8% (11%) | **+131.2% (20%)** | +126.9% (20%) | +111.4% (21%) |
 | Industrial | −36.2% (61%) | −25.1% (56%) | +16.2% (44%) | **−20.8% (55%)** | −21.7% (55%) | −23.0% (57%) |
 | Apartment | −49.6% (72%) | −42.5% (67%) | −1.0% (50%) | **−33.4% (65%)** | −34.7% (65%) | −40.1% (67%) |
 
-† The town-table column was run on the school + county stack only and is kept for
-comparison. Adding municipal taxes moved the other columns by at most 4.4 points, or 8.8
-on the vacant lens.
+† The town-table column was run on the school + county stack without homestead relief
+and is kept for comparison. Adding municipal taxes moved the other columns by at most 4.4
+points (8.8 on the vacant lens); adding homestead relief moved them by at most 2.9 points,
+and every equity lens moved toward larger savings (SVI Q5 −37.1% → −38.1%, homesteads
+−17.0% → −18.4%).
 
-**In dollars** (median yearly bill on assessed value, county + school + municipal; homestead
-exclusions not modeled):
+**In dollars** (median yearly bill, county + school + municipal, after homestead relief):
 
 | Group | Parcels | Today (S0) | Pure LVT (S4L) | Median change |
 |---|---|---|---|---|
-| SVI Q5 (most vulnerable) | 28,881 | $1,856 | $1,105 | −$657 |
-| Reading SD | 25,276 | $1,694 | $1,000 | −$615 |
-| Homesteads | 73,265 | $5,100 | $4,595 | −$718 |
-| Residential | 130,092 | $4,397 | $3,720 | −$682 |
-| Commercial | 7,751 | $5,523 | $11,198 | +$4,496 |
+| SVI Q5 (most vulnerable) | 28,881 | $1,662 | $1,004 | −$571 |
+| Reading SD | 25,276 | $1,477 | $907 | −$530 |
+| Homesteads | 73,265 | $4,753 | $4,235 | −$635 |
+| Residential | 130,092 | $4,193 | $3,522 | −$643 |
+| Commercial | 7,751 | $5,514 | $11,194 | +$4,495 |
 
 Municipal taxes raise the dollar stakes most in Reading, where the city rate (19.2 mills)
-is above the school rate (17.9). Reading SD's median saving grows from $373 on the school +
-county stack to $615.
+is above the school rate (17.9). Reading's homestead credit ($731) is the county's
+largest, so it lowers Reading bills today and under LVT alike: a Reading homestead's
+median bill goes from $1,166 to $632.
 
 **Reading the table**
 - **The equity story changed back.** On neighbourhood-price LYCD, pure LVT cuts the median
-  bill by about 37% for the most vulnerable quintile and for Reading SD. Four in five of
+  bill by about 38% for the most vulnerable quintile and for Reading SD. Four in five of
   those parcels pay less. The town table showed these groups breaking even. The cause is
   the land shift in section 2c: Reading's small lots now carry about 11.5% of their value
   as land instead of 22.8%.
-- **The three market-based land bases now agree on direction.** LYCD (−37.1%), the
-  vacant-sale model (−30.7%) and Kolbe–Yatchew (−36.1%; this basis puts land under homes
+- **The three market-based land bases now agree on direction.** LYCD (−38.1%), the
+  vacant-sale model (−31.8%) and Kolbe–Yatchew (−36.5%; this basis puts land under homes
   at about 10%, the raw-lot level) all cut the most vulnerable
   quintile's bills by about a third. The town table was the outlier, and its
   "neutral" result came from the border artifact, not from the market.
-- **Homeowners and residential gain more** (−17.0% and −19.4%). Tenant-occupied parcels
+- **Homeowners and residential gain more** (−18.4% and −20.3%). Tenant-occupied parcels
   now break even (+0.0%, against +4.5%). Commercial pays more (+131%).
 - **The vacant-lot valuation choice matters to vacant-land owners, not to the equity
   lenses.**
@@ -590,22 +602,22 @@ not tested: newly split commercial lots are assessed close to the price they jus
 for, which would flatter the assessor on exactly these sales. Even so, nothing here
 supports replacing it, so the LVT scenarios keep it.
 
-**How much it matters.** Pure LVT (S4L land, county + school + municipal, Clean & Green
-held out), re-solved with improved commercial, industrial and apartment land scaled up or
+**How much it matters.** Pure LVT (S4L land, county + school + municipal, homestead
+relief credited, Clean & Green held out), re-solved with improved commercial, industrial and apartment land scaled up or
 down. Median % change in bill against today:
 
 | Commercial land vs today | SVI Q5 | Reading SD | Homesteads | Residential | Commercial | Industrial |
 |---|---|---|---|---|---|---|
-| Half (15%) | −19.5% | −17.8% | −4.0% | −5.9% | +40.4% | −51.1% |
-| Three-quarters (23%) | −29.4% | −28.8% | −11.1% | −13.4% | +89.9% | −35.1% |
-| **Today (30%)** | **−37.1%** | **−37.3%** | **−17.0%** | **−19.4%** | **+131.1%** | **−20.8%** |
-| One and a quarter (38%) | −43.1% | −43.9% | −22.1% | −24.5% | +160.8% | −8.5% |
-| One and a half (45%) | −47.7% | −48.9% | −26.2% | −28.7% | +175.9% | +0.0% |
+| Half (15%) | −20.7% | −19.1% | −4.5% | −6.3% | +40.4% | −51.1% |
+| Three-quarters (23%) | −30.4% | −30.1% | −12.0% | −14.0% | +89.9% | −35.1% |
+| **Today (30%)** | **−38.1%** | **−38.4%** | **−18.4%** | **−20.3%** | **+131.2%** | **−20.8%** |
+| One and a quarter (38%) | −44.1% | −44.9% | −23.7% | −25.6% | +161.0% | −8.5% |
+| One and a half (45%) | −48.7% | −49.9% | −28.0% | −29.9% | +176.1% | +0.0% |
 
 - **The direction holds across the whole range:** vulnerable areas, Reading and
   homeowners pay less; commercial pays more.
 - **The size doesn't.** Each quarter-step in commercial land moves the most vulnerable
-  fifth's saving by 5–10 points. Halving commercial land halves the residential gains.
+  fifth's saving by 5–10 points. Halving commercial land roughly halves the residential gains.
   Quote the S4L figures as resting on the 1994 commercial split.
 - **A land-residual estimate is the next check if one is needed:** market value minus the
   depreciated building cost, using Tyler's commercial cost tables from the Beaver County
@@ -641,10 +653,12 @@ down. Median % change in bill against today:
 - **Commercial, industrial and apartment land keep the 1994 split** (30% of improved
   value). Vacant sales can't improve on it, and the S4L gains scale roughly with it
   (section 5a).
-- **Homestead exclusions are not modeled** county-wide, so homestead bills are
-  overstated by the excluded assessment × mills in every scenario alike. Bills use 2026
-  county and municipal mills and FY2025-26 school mills; 13 parcels whose school code
-  disagrees with their tax district keep their school district's rate.
+- **Homestead relief uses the state's 2025-26 estimate per homestead,** not each
+  district's adopted 2026 exclusion, and only for school tax. Farmstead exclusions and the
+  few municipal homestead exclusions are not modeled, and relief the LVT cap leaves unused
+  ($1.2M under S4L) isn't passed on to other homesteads. Bills use 2026 county and
+  municipal mills and FY2025-26 school mills; 13 parcels whose school code disagrees with
+  their tax district keep their school district's rate.
 
 ## Reproduce (`PYTHONIOENCODING=utf-8`)
 

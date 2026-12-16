@@ -35,8 +35,11 @@ Millage: county 9.0130 (official 2026, per the Reading model's budget-validated
 constants) + school FY2025-26 (PDE) + municipal 2026 (county rate sheet
 in/ref/berks-2026-millage-by-taxdist.csv, joined by CAMA TAXDIST; added
 2026-12-16). Set MUNI=0 in the environment for the old school+county stack.
-Homestead exclusion amounts not
-modeled county-wide (flag used as a lens; Reading city model handles its own).
+Homestead exclusions (Act 1): each approved homestead gets its district's PDE
+2025-26 estimated school-tax relief per homestead (in/ref/homestead-2026/) as a
+fixed credit against its school tax, capped at that tax, in S0 and every
+scenario (the state pays it, so levies are solved on gross tax; added
+2026-12-16). HS=0 turns it off. Municipal homestead exclusions are not modeled.
 
 Run from repo root:
   python scripts/berks2/_lvt_shift.py
@@ -219,9 +222,31 @@ print(f"municipal mills: {uni['muni'].nunique()} municipalities, median "
       f"{uni['muni_mills'].median():.2f} mills" + ("" if MUNI else " (MUNI=0: excluded)"))
 uni["cg"] = uni["clean_green"].notna()
 tax = uni["model_group"].ne("exempt")
-uni["bill_S0"] = np.where(
+# homestead relief (Act 1): PDE 2025-26 estimated $ per approved homestead, by district
+HS = os.environ.get("HS", "1") != "0"
+SD_AUN = {"01": 114060503, "02": 114060753, "03": 114060853, "04": 114061103,
+          "05": 114061503, "06": 114062003, "07": 114062503, "08": 114063003,
+          "09": 114063503, "10": 114064003, "11": 114065503, "12": 114066503,
+          "13": 123468603, "14": 114067503, "15": 114068003, "16": 114068103,
+          "17": 114069103, "18": 114069353, "19": 114067002, "20": 113361303}
+_ptr = pd.read_excel(f"{BASE}/in/ref/homestead-2026/pde-2025-26-esttaxreliefperhs.xlsx",
+                     header=None, skiprows=1)
+_ptr = _ptr[pd.to_numeric(_ptr[0], errors="coerce").notna()]  # drop notes / blank rows
+_relief = pd.Series(pd.to_numeric(_ptr[5]).values, index=_ptr[0].astype("int64").values)
+assert _relief.index.is_unique, "duplicate AUN in PDE relief file"
+assert all(a in _relief.index for a in SD_AUN.values()), "district missing from PDE file"
+uni["is_hs"] = uni["homestead"].astype(str).str.startswith("ACCEPTED") & tax
+uni["hs_relief"] = (pd.Series(np.where(uni["is_hs"], uni["school_district"].map(SD_AUN)
+                                       .map(_relief), 0.0), index=uni.index).fillna(0.0)
+                    if HS else 0.0)
+uni["gross_S0"] = np.where(
     tax, uni["assr_market_value"] * (uni["school_mills"] + COUNTY_MILLS
                                      + uni["muni_mills"]) / 1000.0, 0.0)
+_sch0 = np.where(tax, uni["assr_market_value"] * uni["school_mills"] / 1000.0, 0.0)
+uni["bill_S0"] = uni["gross_S0"] - np.minimum(uni["hs_relief"], _sch0)
+print(f"homestead relief: {int(uni['is_hs'].sum())} homesteads, "
+      f"${np.minimum(uni['hs_relief'], _sch0).sum():,.0f} credited in S0"
+      + ("" if HS else " (HS=0: excluded)"))
 
 # ------------------------------------------------- per-jurisdiction LVT solves
 def solve_levy(sub, mills, land_col, impr_col, ratio, holdout_cg):
@@ -248,18 +273,22 @@ for sid, (basis, ratio, holdout_cg) in SCENARIOS.items():
                           "model_Ls": ("land_Ls", "impr_Ls"),
                           "assessed": ("assr_land_value", "assr_impr_value")}[basis]
     bills = solve_levy(taxable, COUNTY_MILLS, land_col, impr_col, ratio, holdout_cg)
+    sch = pd.Series(0.0, index=taxable.index)
     for sd, sub in taxable.groupby("school_district"):
-        bills = bills.add(solve_levy(sub, SCHOOL_MILLS.get(sd, MED_MILLS),
-                                     land_col, impr_col, ratio, holdout_cg),
-                          fill_value=0.0)
+        sch = sch.add(solve_levy(sub, SCHOOL_MILLS.get(sd, MED_MILLS),
+                                 land_col, impr_col, ratio, holdout_cg),
+                      fill_value=0.0)
+    bills = bills.add(sch, fill_value=0.0)
     for mu, sub in taxable.groupby("muni"):
         mm = float(sub["muni_mills"].iloc[0])
         if mm > 0:
             bills = bills.add(solve_levy(sub, mm, land_col, impr_col, ratio, holdout_cg),
                               fill_value=0.0)
-    uni[f"bill_{sid}"] = bills.reindex(uni.index).fillna(0.0)
-    drift = uni[f"bill_{sid}"].sum() / uni["bill_S0"].sum() - 1
-    assert abs(drift) < 1e-6, (sid, drift)  # revenue neutrality
+    drift = bills.sum() / uni["gross_S0"].sum() - 1
+    assert abs(drift) < 1e-6, (sid, drift)  # revenue neutrality (gross, before relief)
+    credit = np.minimum(uni.loc[taxable.index, "hs_relief"], sch.reindex(taxable.index))
+    uni[f"bill_{sid}"] = (bills - credit).reindex(uni.index).fillna(0.0)
+    uni[f"relief_{sid}"] = credit.reindex(uni.index).fillna(0.0)
 
 # ---------------------------------------------------------------------- lenses
 uni["reading"] = np.where(uni["school_district"].eq("19"), "Reading SD", "rest of county")
@@ -283,8 +312,11 @@ newly = uni[tax & ~uni["bill_S0"].gt(0) & uni["mv"].gt(0)]
 print(f"\nsim universe: {tax.sum()} taxable | {len(sub)} with S0>0 | "
       f"{len(newly)} newly taxed under market scenarios (assessed 0, modeled >0)")
 print(f"S0 revenue ({'county+school+municipal' if MUNI else 'school+county'}): "
-      f"${uni['bill_S0'].sum():,.0f} "
-      f"(all scenarios match within 1e-6)")
+      f"${uni['gross_S0'].sum():,.0f} gross (all scenarios match within 1e-6), "
+      f"${uni['bill_S0'].sum():,.0f} after homestead relief")
+for _sid in scen_ids:
+    print(f"  {_sid}: relief credited ${uni[f'relief_{_sid}'].sum():,.0f}, "
+          f"net ${uni[f'bill_{_sid}'].sum():,.0f}")
 
 for sid in scen_ids:
     sub[f"d_{sid}"] = sub[f"bill_{sid}"] - sub["bill_S0"]
@@ -340,7 +372,7 @@ keep = (["model_group", "city", "school_district", "reading", "svi_q", "hs",
          "tenant", "cg_lens", "vac", "land_decile", "mv", "land_frac",
          "land_frac_v", "land_frac_k", "land_L", "impr_L", "land_Ls", "impr_Ls",
          "assr_market_value", "assr_land_value", "taxdist", "muni", "school_mills",
-         "muni_mills"] +
+         "muni_mills", "hs_relief", "gross_S0"] +
         [f"bill_{s}" for s in ["S0"] + scen_ids])
 uni.reset_index()[["key"] + keep].to_parquet(f"{BASE}/out/lvt/parcel-bills.parquet")
 print(f"\nwrote {BASE}/out/lvt/parcel-bills.parquet")
