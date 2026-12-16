@@ -17,7 +17,8 @@ Land split: assessor land fraction applied to modeled value (openavmkit emits no
 modeled land decomposition). Vacant parcels forced to land fraction 1.0.
 
 Scenarios, all revenue-neutral PER JURISDICTION (county levy county-wide, each
-school levy within its district; bill = county + school components):
+school levy within its district, each municipal levy within its municipality;
+bill = county + school + municipal components):
   S0   assessed, current mills          (status quo baseline)
   S1   modeled,  1:1  (reassessment only -- isolates stale-roll effects)
   S2   modeled,  2:1  | S3 modeled, 5:1 | S4 modeled, land only (pure LVT)
@@ -31,8 +32,10 @@ school levy within its district; bill = county + school components):
   S4Ls as S4L but vacant parcels keep the old modeled value (isolates the land split)
 
 Millage: county 9.0130 (official 2026, per the Reading model's budget-validated
-constants) + school FY2025-26 (PDE). Municipal mills NOT in hand (DCED
-postback-only) -> school+county stack only. Homestead exclusion amounts not
+constants) + school FY2025-26 (PDE) + municipal 2026 (county rate sheet
+in/ref/berks-2026-millage-by-taxdist.csv, joined by CAMA TAXDIST; added
+2026-12-16). Set MUNI=0 in the environment for the old school+county stack.
+Homestead exclusion amounts not
 modeled county-wide (flag used as a lens; Reading city model handles its own).
 
 Run from repo root:
@@ -201,10 +204,24 @@ print(f"vacant residential+farm tax base (non-C&G): LYCD ${uni.loc[_nc, 'land_L'
 
 # --------------------------------------------------------------- current bills
 uni["school_mills"] = uni["school_district"].map(SCHOOL_MILLS).fillna(MED_MILLS)
+# municipal mills by tax district (county 2026 rate sheet); every parcel joins
+MUNI = os.environ.get("MUNI", "1") != "0"
+_rate = pd.read_csv(f"{BASE}/in/ref/berks-2026-millage-by-taxdist.csv", dtype={"taxdist": str})
+_td = pd.read_csv(f"{BASE}/in/berks-assessment-cama-master.csv", usecols=["JOINPIN", "TAXDIST"],
+                  dtype=str).drop_duplicates("JOINPIN").set_index("JOINPIN")["TAXDIST"]
+uni["taxdist"] = uni.index.map(_td.str.strip().str.zfill(2))
+_r = _rate.set_index("taxdist")
+uni["muni"] = uni["taxdist"].map(_r["municipality"])
+uni["muni_mills"] = uni["taxdist"].map(_r["muni_mills"]) if MUNI else 0.0
+assert uni["muni"].notna().all(), "parcels without a TAXDIST rate row"
+assert _rate.groupby("municipality")["muni_mills"].nunique().eq(1).all()  # one rate per muni
+print(f"municipal mills: {uni['muni'].nunique()} municipalities, median "
+      f"{uni['muni_mills'].median():.2f} mills" + ("" if MUNI else " (MUNI=0: excluded)"))
 uni["cg"] = uni["clean_green"].notna()
 tax = uni["model_group"].ne("exempt")
 uni["bill_S0"] = np.where(
-    tax, uni["assr_market_value"] * (uni["school_mills"] + COUNTY_MILLS) / 1000.0, 0.0)
+    tax, uni["assr_market_value"] * (uni["school_mills"] + COUNTY_MILLS
+                                     + uni["muni_mills"]) / 1000.0, 0.0)
 
 # ------------------------------------------------- per-jurisdiction LVT solves
 def solve_levy(sub, mills, land_col, impr_col, ratio, holdout_cg):
@@ -235,6 +252,11 @@ for sid, (basis, ratio, holdout_cg) in SCENARIOS.items():
         bills = bills.add(solve_levy(sub, SCHOOL_MILLS.get(sd, MED_MILLS),
                                      land_col, impr_col, ratio, holdout_cg),
                           fill_value=0.0)
+    for mu, sub in taxable.groupby("muni"):
+        mm = float(sub["muni_mills"].iloc[0])
+        if mm > 0:
+            bills = bills.add(solve_levy(sub, mm, land_col, impr_col, ratio, holdout_cg),
+                              fill_value=0.0)
     uni[f"bill_{sid}"] = bills.reindex(uni.index).fillna(0.0)
     drift = uni[f"bill_{sid}"].sum() / uni["bill_S0"].sum() - 1
     assert abs(drift) < 1e-6, (sid, drift)  # revenue neutrality
@@ -260,7 +282,8 @@ sub = uni[tax & uni["bill_S0"].gt(0)].copy()   # % change defined only where S0>
 newly = uni[tax & ~uni["bill_S0"].gt(0) & uni["mv"].gt(0)]
 print(f"\nsim universe: {tax.sum()} taxable | {len(sub)} with S0>0 | "
       f"{len(newly)} newly taxed under market scenarios (assessed 0, modeled >0)")
-print(f"S0 revenue (school+county): ${uni['bill_S0'].sum():,.0f} "
+print(f"S0 revenue ({'county+school+municipal' if MUNI else 'school+county'}): "
+      f"${uni['bill_S0'].sum():,.0f} "
       f"(all scenarios match within 1e-6)")
 
 for sid in scen_ids:
@@ -274,7 +297,8 @@ cat = calculate_category_tax_summary(sub.reset_index(), category_col="model_grou
                                      current_tax_col="current_tax",
                                      new_tax_col="new_tax")
 print_category_tax_summary(cat, title="Berks County -- pure LVT (S4) vs status quo, "
-                                      "school+county stack")
+                                      + ("county+school+municipal" if MUNI else
+                                         "school+county stack"))
 
 
 def lens_table(col, min_n=25):
@@ -315,7 +339,8 @@ os.makedirs(f"{BASE}/out/lvt", exist_ok=True)
 keep = (["model_group", "city", "school_district", "reading", "svi_q", "hs",
          "tenant", "cg_lens", "vac", "land_decile", "mv", "land_frac",
          "land_frac_v", "land_frac_k", "land_L", "impr_L", "land_Ls", "impr_Ls",
-         "assr_market_value", "assr_land_value"] +
+         "assr_market_value", "assr_land_value", "taxdist", "muni", "school_mills",
+         "muni_mills"] +
         [f"bill_{s}" for s in ["S0"] + scen_ids])
 uni.reset_index()[["key"] + keep].to_parquet(f"{BASE}/out/lvt/parcel-bills.parquet")
 print(f"\nwrote {BASE}/out/lvt/parcel-bills.parquet")

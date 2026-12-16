@@ -491,50 +491,73 @@ of the residential sample. Re-check it on the next full model run.
 - **S4Ls:** the same land split, but vacant parcels keep the old modeled value. This
   isolates the effect of the land split alone.
 
-Both are revenue-neutral on the school + county stack ($774.7M), with Clean & Green held
-out. The aggregate land share on the S4L basis is 32.0%.
+Both are revenue-neutral on the county + school + municipal stack ($873.7M), with Clean &
+Green held out. **Municipal taxes were added on 2026-12-16** ($99.0M a year, from the
+county's 2026 rate sheet by tax district; 72 of 74 municipalities levy one, median 4.8
+mills, Reading city 19.2). Each municipal levy is solved revenue-neutral within its own
+municipality, like each school levy within its district. Run with `MUNI=0`, the script
+reproduces the earlier school + county results exactly. The aggregate land share on the S4L basis is 32.0%.
 
 Median % change in bill vs today, with the share paying less in parentheses. This run uses
 the same model values for every scenario; S4L and S4Ls were re-run on 2026-12-15 with the
 neighbourhood-price land. The town-table S4L is kept for comparison.
 
-| Lens | S4 assessor split | S4v vacant model | S4k K–Y | **S4L LYCD** | S4Ls (split only) | S4L town table |
+| Lens | S4 assessor split | S4v vacant model | S4k K–Y | **S4L LYCD** | S4Ls (split only) | S4L town table† |
 |---|---|---|---|---|---|---|
-| SVI Q5 (most vulnerable) | +16.8% (35%) | −31.3% (77%) | −33.9% (76%) | **−38.7% (80%)** | −40.0% (80%) | +0.5% (49%) |
-| SVI Q1 (least vulnerable) | +0.0% (49%) | −1.1% (53%) | −34.5% (76%) | **−2.9% (53%)** | −4.2% (54%) | −6.1% (56%) |
-| Reading SD | +14.7% (38%) | −37.4% (80%) | −32.1% (77%) | **−38.7% (82%)** | −40.2% (82%) | +1.8% (48%) |
-| Rest of county | +3.8% (42%) | −5.4% (58%) | −34.6% (76%) | **−10.0% (58%)** | −11.3% (58%) | −7.1% (57%) |
-| Tenant-occupied | +18.3% (32%) | +0.0% (49%) | −7.9% (54%) | **+0.0% (48%)** | +0.0% (49%) | +4.5% (39%) |
-| Homesteads | +0.0% (48%) | −10.4% (67%) | −39.6% (87%) | **−17.7% (66%)** | −18.9% (67%) | −11.9% (63%) |
-| Residential | +6.6% (43%) | −12.3% (67%) | −38.0% (84%) | **−20.2% (67%)** | −21.4% (68%) | −9.6% (60%) |
-| Vacant | +241.5% (4%) | +279.3% (4%) | +561.9% (3%) | **+231.2% (5%)** | +298.5% (4%) | +223.5% (7%) |
-| Commercial | +76.2% (26%) | +113.3% (21%) | +234.0% (11%) | **+127.0% (20%)** | +122.6% (20%) | +111.4% (21%) |
-| Industrial | −35.4% (61%) | −25.0% (56%) | +16.8% (44%) | **−21.5% (55%)** | −23.1% (56%) | −23.0% (57%) |
-| Apartment | −49.7% (71%) | −42.4% (67%) | +1.5% (50%) | **−36.2% (65%)** | −36.9% (65%) | −40.1% (67%) |
+| SVI Q5 (most vulnerable) | +14.4% (37%) | −30.7% (77%) | −36.1% (78%) | **−37.1% (79%)** | −38.6% (80%) | +0.5% (49%) |
+| SVI Q1 (least vulnerable) | +0.0% (49%) | −1.1% (53%) | −34.0% (76%) | **−2.6% (53%)** | −3.9% (54%) | −6.1% (56%) |
+| Reading SD | +11.0% (41%) | −36.6% (80%) | −35.1% (79%) | **−37.3% (81%)** | −38.9% (81%) | +1.8% (48%) |
+| Rest of county | +3.7% (42%) | −5.4% (58%) | −34.3% (76%) | **−9.5% (58%)** | −10.8% (59%) | −7.1% (57%) |
+| Tenant-occupied | +16.9% (33%) | +0.0% (50%) | −9.5% (55%) | **+0.0% (48%)** | +0.0% (49%) | +4.5% (39%) |
+| Homesteads | +0.0% (48%) | −10.3% (67%) | −39.6% (87%) | **−17.0% (66%)** | −18.3% (67%) | −11.9% (63%) |
+| Residential | +5.8% (44%) | −12.1% (67%) | −38.2% (84%) | **−19.4% (67%)** | −20.7% (68%) | −9.6% (60%) |
+| Vacant | +241.6% (5%) | +279.5% (5%) | +560.3% (4%) | **+235.3% (6%)** | +307.3% (5%) | +223.5% (7%) |
+| Commercial | +73.5% (26%) | +113.8% (21%) | +229.6% (11%) | **+131.1% (20%)** | +126.8% (20%) | +111.4% (21%) |
+| Industrial | −36.2% (61%) | −25.1% (56%) | +16.2% (44%) | **−20.8% (55%)** | −21.7% (55%) | −23.0% (57%) |
+| Apartment | −49.6% (72%) | −42.5% (67%) | −1.0% (50%) | **−33.4% (65%)** | −34.7% (65%) | −40.1% (67%) |
+
+† The town-table column was run on the school + county stack only and is kept for
+comparison. Adding municipal taxes moved the other columns by at most 4.4 points, or 8.8
+on the vacant lens.
+
+**In dollars** (median yearly bill on assessed value, county + school + municipal; homestead
+exclusions not modeled):
+
+| Group | Parcels | Today (S0) | Pure LVT (S4L) | Median change |
+|---|---|---|---|---|
+| SVI Q5 (most vulnerable) | 28,881 | $1,856 | $1,105 | −$657 |
+| Reading SD | 25,276 | $1,694 | $1,000 | −$615 |
+| Homesteads | 73,265 | $5,100 | $4,595 | −$718 |
+| Residential | 130,092 | $4,397 | $3,720 | −$682 |
+| Commercial | 7,751 | $5,523 | $11,198 | +$4,496 |
+
+Municipal taxes raise the dollar stakes most in Reading, where the city rate (19.2 mills)
+is above the school rate (17.9). Reading SD's median saving grows from $373 on the school +
+county stack to $615.
 
 **Reading the table**
 - **The equity story changed back.** On neighbourhood-price LYCD, pure LVT cuts the median
-  bill by about 39% for the most vulnerable quintile and for Reading SD. Four in five of
+  bill by about 37% for the most vulnerable quintile and for Reading SD. Four in five of
   those parcels pay less. The town table showed these groups breaking even. The cause is
   the land shift in section 2c: Reading's small lots now carry about 11.5% of their value
   as land instead of 22.8%.
-- **The three market-based land bases now agree on direction.** LYCD (−38.7%), the
-  vacant-sale model (−31.3%) and Kolbe–Yatchew (−33.9%; this basis puts land under homes
+- **The three market-based land bases now agree on direction.** LYCD (−37.1%), the
+  vacant-sale model (−30.7%) and Kolbe–Yatchew (−36.1%; this basis puts land under homes
   at about 10%, the raw-lot level) all cut the most vulnerable
   quintile's bills by about a third. The town table was the outlier, and its
   "neutral" result came from the border artifact, not from the market.
-- **Homeowners and residential gain more** (−17.7% and −20.2%). Tenant-occupied parcels
-  now break even (+0.0%, against +4.5%). Commercial pays more (+127%).
+- **Homeowners and residential gain more** (−17.0% and −19.4%). Tenant-occupied parcels
+  now break even (+0.0%, against +4.5%). Commercial pays more (+131%).
 - **The vacant-lot valuation choice matters to vacant-land owners, not to the equity
   lenses.**
   - The S4L-to-S4Ls gap is about 1 point on the SVI, Reading, tenant, homestead and
-    residential lenses, and 67 points on the vacant lens (+231.2% vs +298.5%).
+    residential lenses, and 72 points on the vacant lens (+235.3% vs +307.3%).
   - For non-Clean & Green vacant residential and farm parcels, the tax base is $518M
     under LYCD vs $771M on the old model value ($489M on the town table with the density
-    split). Total bills are $23.4M vs $34.4M; today they are $5.4M.
-  - Median vacant residential bills: built-up lots (3,200) $1,019, against $127 today;
-    other lots (4,545) $2,435, against $387. In Reading SD (992 vacant residential lots)
-    the median goes from $90 today to $241.
+    split). Total bills are $25.4M vs $38.2M; today they are $5.9M.
+  - Median vacant residential bills: built-up lots (3,200) $1,178, against $182 today;
+    other lots (4,545) $2,579, against $414. In Reading SD (992 vacant residential lots)
+    the median goes from $155 today to $423.
 - **These lenses are a fresh run on the current models, not the August figures.** The S4,
   S4v and S4k columns differ from the August report, because the model values have been
   rebuilt since v6. Compare scenarios within this table only.
@@ -568,7 +591,10 @@ neighbourhood-price land. The town-table S4L is kept for comparison.
   pure-LVT purist would separate them.
 - The scorecard's residential PRB moved from −0.083 to −0.127. Re-check it after the next
   full model run.
-- Municipal mills are still missing (school + county only), as in the August report.
+- **Homestead exclusions are not modeled** county-wide, so homestead bills are
+  overstated by the excluded assessment × mills in every scenario alike. Bills use 2026
+  county and municipal mills and FY2025-26 school mills; 13 parcels whose school code
+  disagrees with their tax district keep their school district's rate.
 
 ## Reproduce (`PYTHONIOENCODING=utf-8`)
 
