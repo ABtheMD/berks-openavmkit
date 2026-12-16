@@ -704,6 +704,17 @@ reasons:
   value). Vacant sales can't improve on it, a cost-based check brackets it at 13–41%, and
   the S4L gains scale with it; the homestead gain all but disappears at the low end
   (sections 5a and 5b).
+- **Commercial values are less uniform than the assessor's** (COD 59.8 against 43.6 on 883
+  commercial sales), and building cost doesn't fix it. Adding Tyler's depreciated cost to an
+  out-of-fold commercial model made COD worse (44.8 → 46.7; industrial 67.4 → 77.9), so it
+  isn't used. Most of the gap comes from about 60 cheap sales (median $209k, against $509k
+  for all) that we value at more than 2.5× price. For 32 of them the assessor is also more
+  than twice its usual ratio; leaving those out, COD is 38.5 for us and 36.3 for the
+  assessor. They carry valid-sale codes and single-parcel deeds, so they aren't dropped.
+  The likely missing variable is condition: the Berks commercial file records no condition,
+  depreciation or obsolescence. Several of these parcels are assessed at exactly their sale
+  price, which could reflect post-sale appeals and would flatter the assessor's COD; that
+  needs the assessment history to confirm. (Checked 2026-12-16.)
 - **Homestead relief uses the state's 2025-26 estimate per homestead,** not each
   district's adopted 2026 exclusion, and only for school tax. Farmstead exclusions and the
   few municipal homestead exclusions are not modeled, and relief the LVT cap leaves unused
