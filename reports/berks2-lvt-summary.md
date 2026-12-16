@@ -63,9 +63,10 @@ median homestead pays less. Page 3 lists every municipality.
   vulnerable fifth would pay 15.5% *more*. Two other market-based land estimates
   agree with this one: −38.1% here, −31.8% on a vacant-land sales model and −36.5% on a
   statistical estimate from home sales.
-- **The commercial land share sets the size, not the direction.** If commercial land is
-  half what the 1994 split says, the most vulnerable fifth saves 21% instead of 38%. If it's
-  half again as much, 49%. Commercial pays more in every case.
+- **Commercial land sets the size of the gains.** Commercial land keeps the 1994 split
+  (30% of value); a check from building costs puts it anywhere from 13% to 41%. Across
+  that range the most vulnerable fifth saves 13% to 42% and commercial pays more, but at
+  the low end the homestead saving all but disappears (−0.3%).
 - **Revenue-neutral for every taxing body.** The county, each of the 20 school districts
   and each of the 72 municipalities that levy a property tax raise exactly what they do
   today: $873.7M before homestead relief, $846.1M after.

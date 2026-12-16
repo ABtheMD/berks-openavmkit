@@ -619,10 +619,60 @@ down. Median % change in bill against today:
 - **The size doesn't.** Each quarter-step in commercial land moves the most vulnerable
   fifth's saving by 5–10 points. Halving commercial land roughly halves the residential gains.
   Quote the S4L figures as resting on the 1994 commercial split.
-- **A land-residual estimate is the next check if one is needed:** market value minus the
-  depreciated building cost, using Tyler's commercial cost tables from the Beaver County
-  files. It can't be tested on vacant sales either, so it would be a cross-check on the
-  30%, not a proven replacement.
+- **A cost-based check follows in section 5b.**
+
+## 5b. Cost-based check on commercial land
+
+`_ci_land_residual.py` (2026-12-16) prices every commercial, industrial and apartment
+building from the Berks commercial file with Tyler's 2022 cost tables from the Beaver
+County reassessment. Berks uses Tyler's own use codes, and 99.9% of building sections
+match. Each section gets an interior rate by use, a frame rate by floor level, and an
+exterior-wall rate scaled by wall area. Paving, canopies and other yard items are added
+where Tyler prices them (66% of items). The total is depreciated by age with Tyler's
+average-condition chart that bottoms out at 35% good.
+
+Two ways to split value into land and buildings:
+- **Land curve.** On 968 valid improved sales, fit
+  `price = M × depreciated cost + a × T × (lot ÷ L)^b`, with T the neighbourhood home
+  price. Fitted: M = 1.22, b = 0.21. Out of fold it prices those sales with a 36% median
+  error, against 27% for the modeled values the LVT uses (which were trained on these
+  sales), so it's a usable but rough model. Land is the fitted land term.
+- **Value minus cost.** Land is the modeled value minus M × depreciated cost, floored at 0.
+
+| Land as a share of improved value | Today (1994 split) | Land curve | Value minus cost |
+|---|---|---|---|
+| Commercial (6,597 parcels) | 32.9% | 13.1% | 48.0% |
+| Industrial (691) | 19.2% | 11.0% | 3.5% |
+| Apartments (244) | 18.3% | 8.2% | 27.8% |
+| **All** | **30.1%** | **12.5%** | **40.7%** |
+
+Switching to Tyler's charts that bottom out at 20% or 50% good moves these by at most 5
+points, because the multiplier M absorbs the change. The two methods disagree for two
+reasons:
+- **Large commercial properties.** The top tenth of commercial parcels by value holds 63%
+  of commercial value and is worth about 1.7 times what cost plus the land curve
+  explains. Value minus cost calls that whole gap land; the land curve calls none of it
+  land. The truth is likely in between: some is location, some is income or business
+  value that a cost model doesn't see.
+- **Old industrial buildings.** Tyler's costs come to 1.6–1.9 times industrial market
+  value, so 85% of plants have no land left after subtracting cost. That's what heavy
+  economic obsolescence looks like, not evidence that their land is worthless.
+
+**What it means for the LVT** (pure LVT, everything else as in section 5):
+
+| Commercial land basis | SVI Q5 | Reading SD | Homesteads | Residential | Commercial | Industrial | Apartments |
+|---|---|---|---|---|---|---|---|
+| Land curve (12.5%) | −12.7% | −11.0% | −0.3% | −1.8% | +108.8% | +31.7% | −54.7% |
+| **Today, 1994 split (30.1%)** | **−38.1%** | **−38.4%** | **−18.4%** | **−20.3%** | **+131.2%** | **−20.8%** | **−33.4%** |
+| Value minus cost (40.7%) | −41.5% | −40.9% | −25.5% | −26.7% | +134.0% | −100.0% | −19.5% |
+
+- **The cost check brackets the 1994 split, so it stays.** It can't pick a better
+  number: the two cost-based splits span 13% to 41%, and 30% sits inside.
+- **Vulnerable areas and Reading save under every basis tested,** from about 11% to 42%.
+- **The homestead gain depends on commercial land.** It shrinks steadily as commercial
+  land falls: −18.4% at 30%, −4.5% at 15% (section 5a), −0.3% at the 12.5% low bound.
+- The −100% industrial figure under value minus cost is an artifact of zero land on
+  obsolete plants, not a real prediction.
 
 ## 6. Limitations
 
@@ -651,8 +701,9 @@ down. Median % change in bill against today:
 - The scorecard's residential PRB moved from −0.083 to −0.127. Re-check it after the next
   full model run.
 - **Commercial, industrial and apartment land keep the 1994 split** (30% of improved
-  value). Vacant sales can't improve on it, and the S4L gains scale roughly with it
-  (section 5a).
+  value). Vacant sales can't improve on it, a cost-based check brackets it at 13–41%, and
+  the S4L gains scale with it; the homestead gain all but disappears at the low end
+  (sections 5a and 5b).
 - **Homestead relief uses the state's 2025-26 estimate per homestead,** not each
   district's adopted 2026 exclusion, and only for school tax. Farmstead exclusions and the
   few municipal homestead exclusions are not modeled, and relief the LVT cap leaves unused
@@ -674,6 +725,7 @@ python scripts/berks2/_guard_predictions.py  # guard v11
 python scripts/berks2/_assessment_scorecard.py
 python scripts/berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-summary.csv (§5 table)
 python scripts/berks2/_ci_land_check.py      # 5a: commercial land scores + LVT sensitivity
+python scripts/berks2/_ci_land_residual.py   # 5b: Tyler cost check (CHART=4020/8050 for sensitivity)
 python scripts/berks2/_fresh_sales_test.py   # 2b; needs in/refresh-2026-12/ pull
 python scripts/berks2/_lycd_smooth_variants.py   # 2c variant table
 python scripts/berks2/_lycd_smoothness.py                # 2c border check

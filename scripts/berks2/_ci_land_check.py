@@ -18,10 +18,10 @@ import json
 import numpy as np
 import pandas as pd
 import _lycd_land as L
+import _lvt_resolve as R
 import lycd_core as lc
 
 B = L.BASE
-COUNTY_MILLS = 9.0130
 SCALES = [0.5, 0.75, 1.0, 1.25, 1.5]
 out = {}
 
@@ -82,29 +82,11 @@ for name, est in methods.items():
 c.to_parquet(f"{B}/out/land/ci-vacant-sales.parquet", index=False)
 
 # ------------------------------------------------------------ part 2: LVT sensitivity
-b = pd.read_parquet(f"{B}/out/lvt/parcel-bills.parquet")
-b = b[b.model_group.ne("exempt")].copy()
-b["cg"] = b.cg_lens.eq("clean&green")
+b = R.load_bills(B)
 
 
 def pure_lvt(land):
-    """Revenue-neutral land-only bills per jurisdiction; C&G parcels keep today's bill.
-    Homestead relief (hs_relief, from _lvt_shift) is credited against the school part."""
-    parts = {}
-    for name, grp, mills in [("county", pd.Series("county", index=b.index),
-                              pd.Series(COUNTY_MILLS, index=b.index)),
-                             ("school", b.school_district, b.school_mills),
-                             ("muni", b.muni, b.muni_mills)]:
-        bill = pd.Series(0.0, index=b.index)
-        cur = b.assr_market_value * mills / 1000
-        for _, idx in grp.groupby(grp).groups.items():
-            ex = b.loc[idx, "cg"]
-            l = land[idx].where(~ex, 0.0)
-            R = cur[idx][~ex].sum()
-            bill[idx] += np.where(ex, cur[idx], R * l / l.sum() if l.sum() > 0 else 0.0)
-        parts[name] = bill
-    credit = np.minimum(b.hs_relief, parts["school"])
-    return parts["county"] + parts["school"] + parts["muni"] - credit
+    return R.pure_lvt(b, land)
 
 
 base = pure_lvt(b.land_L)

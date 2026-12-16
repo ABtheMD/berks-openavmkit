@@ -24,6 +24,8 @@ with `PYTHONIOENCODING=utf-8` on Windows.
 | `_fresh_sales_test.py` | Section 2b check on sales after the data pull |
 | `_lycd_smoothness.py`, `_lycd_smooth_variants.py` | Section 2c border checks |
 | `_lvt_by_municipality.py` | LVT summary appendix: S4L bill change by municipality (after `_lvt_shift`) |
+| `_ci_land_residual.py` | Section 5b: Tyler cost check on commercial land, LVT on both bounds (after `_lvt_shift`) |
+| `_lvt_resolve.py` | Shared pure-LVT re-solve used by the two `_ci_land_*` scripts |
 | `_ci_land_check.py` | Section 5a: commercial land on vacant sales + LVT sensitivity (after `_lvt_shift`) |
 
 Order for a full rebuild: `_ky_land` → `_lycd_land` → `_lycd_comp_support` →
