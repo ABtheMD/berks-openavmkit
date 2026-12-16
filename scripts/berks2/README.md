@@ -23,6 +23,7 @@ with `PYTHONIOENCODING=utf-8` on Windows.
 | `_land_silver_checks.py`, `_buildable_check.py`, `_dense_vacant_profile.py`, `_dense_vacant_fit.py` | Report section 2a checks (run the profile before the fit) |
 | `_fresh_sales_test.py` | Section 2b check on sales after the data pull |
 | `_lycd_smoothness.py`, `_lycd_smooth_variants.py` | Section 2c border checks |
+| `_lvt_by_municipality.py` | LVT summary appendix: S4L bill change by municipality (after `_lvt_shift`) |
 | `_ci_land_check.py` | Section 5a: commercial land on vacant sales + LVT sensitivity (after `_lvt_shift`) |
 
 Order for a full rebuild: `_ky_land` → `_lycd_land` → `_lycd_comp_support` →
