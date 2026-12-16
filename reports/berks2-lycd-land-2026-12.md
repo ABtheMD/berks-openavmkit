@@ -52,17 +52,28 @@ The town-table version (2026-12-14 to 2026-12-15) used b = 0.496, s_imp = 0.2182
 vacant shares of 0.1066 (other) and 0.0621 (built-up).
 
 **Why two residential shares.** Vacant Berks lots sell for about 16% of the local median
-house. Fitted on vacant sales alone, land under homes would be far below what two other
-estimates find:
-- calibrated Kolbe–Yatchew (25.2%), which reads land value from improved sales;
-- the vacant-sale model applied to improved parcels (25%).
+house. Fitted on vacant sales alone, land under homes would come to about 10% of their
+value. The evidence for land under a house points higher:
+- the vacant-sale model applied to improved parcels: 25.0%. It is trained on the same kind
+  of vacant sales as LYCD, but prices a house's lot from that lot's own features and
+  location;
+- lots that were sold and then built on: about 20% (range about 19–28%; section 2a);
+- new construction: about 20% at an assumed $176/sq ft building cost, but 6–30% across
+  $150–200 (section 2a);
+- the assessor's 1994 split: 30%.
 
-The vacant-sale model is trained on the same kind of vacant sales as LYCD. It reaches 25%
-because it prices a house's lot from that lot's own features and location. The assessor's
-split gives 30%. A developed lot carries utilities, septic, driveway and approvals that a
-raw lot does not, so land under a house uses s_imp and a vacant lot uses s_vac, the share
-its own market supports. Lots that were sold and then built on sold at about the improved
-share (section 2a).
+The 25% level is a judgement inside that 20–30% range, closest to the vacant-sale model.
+A developed lot carries utilities, septic, driveway and approvals that a raw lot does
+not, so land under a house uses s_imp and a vacant lot uses s_vac, the share its own
+market supports.
+
+**Correction (2026-12-15).** Earlier versions also cited "calibrated Kolbe–Yatchew
+(25.2%)" as a second method agreeing on 25%. That figure was the LVT run's land share
+across all property classes, not a residential share. On homes, calibrated Kolbe–Yatchew
+gives 10–12%: it is scaled to vacant-lot sales, so it lands at the raw-lot level, not
+independently of it. Uncalibrated Kolbe–Yatchew gives about 50% (level form, with 10,800
+parcels capped at 100%) or 99% (log form), neither usable. It is no longer cited as
+support for the level.
 
 **Why one county lot size.** With L fixed for the county, land rises with lot size at the
 same rate everywhere: doubling a lot adds about 29% to its land value (b = 0.37). Under the
@@ -508,7 +519,8 @@ neighbourhood-price land. The town-table S4L is kept for comparison.
   the land shift in section 2c: Reading's small lots now carry about 11.5% of their value
   as land instead of 22.8%.
 - **The three market-based land bases now agree on direction.** LYCD (−38.7%), the
-  vacant-sale model (−31.3%) and Kolbe–Yatchew (−33.9%) all cut the most vulnerable
+  vacant-sale model (−31.3%) and Kolbe–Yatchew (−33.9%; this basis puts land under homes
+  at about 10%, the raw-lot level) all cut the most vulnerable
   quintile's bills by about a third. The town table was the outlier, and its
   "neutral" result came from the border artifact, not from the market.
 - **Homeowners and residential gain more** (−17.7% and −20.2%). Tenant-occupied parcels
@@ -534,8 +546,9 @@ neighbourhood-price land. The town-table S4L is kept for comparison.
 
 - **Residential vacant-sale evidence cannot fully tell the methods apart.** On 60 held-out
   sales LYCD and the assessor are tied. LYCD leads on all 337 out of fold, but loses on
-  the 30 unscreened post-pull sales (section 2b). The residential level (25%) is
-  anchored to the Kolbe–Yatchew and vacant-sale-model estimates, not observed directly.
+  the 30 unscreened post-pull sales (section 2b). The residential level (25%) is a
+  judgement within the 20–30% the evidence spans, closest to the vacant-sale model
+  (section 1); it is not observed directly.
 - **The neighbourhood price needs coordinates and a nearest-sales step.** Every
   residential parcel has a centroid today. The workbook does the step by formula, about
   337 × 19,000 distance calculations per recalculation. LibreOffice handled it in the

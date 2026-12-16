@@ -187,8 +187,9 @@ K-Y residential land (farm keeps vacant-model, rest assessor):
 
 Both market-derived bases agree on **direction** for every lens: the regressive
 appearance of pure LVT was an artifact of the 1994 land fractions. Magnitudes differ
-because K-Y-calibrated implies a lower aggregate residential land share (25.2% vs
-37.7%); the S4v basis remains the best-validated and is the reference. Bottom line:
+because K-Y-calibrated implies a lower aggregate land share (25.2% vs
+37.7%; correction 2026-12-15: both figures are land shares across all property classes,
+not residential ones; on homes alone K-Y-calibrated gives about 10%); the S4v basis remains the best-validated and is the reference. Bottom line:
 the best available land basis is now chosen empirically per class — vacant-sale
 ensemble for residential/farm, assessor fraction for commercial/industrial/apartment
 — and the LVT equity conclusions survive every basis that beats the assessor.

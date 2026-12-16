@@ -40,7 +40,8 @@ GATE_RES_MAX = 55.0      # residential medAPE must be <= this (assessor 65.4)
 GATE_MARGIN = 5.0        # and within this many points of the vacant ensemble
 # land under IMPROVED parcels anchored to this aggregate share of modeled value
 # (user decision 2026-12-14: vacant lots sell ~9% of the town median house, but
-# K-Y and the vacant ensemble both put land under homes at ~25%)
+# the vacant ensemble puts land under homes at 25%, built-on lots ~20%; the K-Y "25.2%"
+# once cited here was an all-class aggregate -- K-Y on homes is 10-12%, see report s1)
 IMP_SHARE = {"residential": 0.25}
 # A parcel is "built-up" when more than DENSE_MIN residential parcels (itself
 # included) lie within DENSE_RADIUS_M metres (DENSE_FLAG classes; reported).

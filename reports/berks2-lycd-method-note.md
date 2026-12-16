@@ -34,9 +34,9 @@ land = share × T × (lot ÷ L) ^ b
   ln(price ÷ T) against ln(lot ÷ L). In the workbook this is `LINEST` on the Calibration
   sheet.
 - **The improved share (0.184)** is set so residential land totals 25% of improved market
-  value. Two independent methods land there: the Kolbe–Yatchew method, which reads land
-  from home sales (25.2%), and a vacant-land model applied to improved parcels (25%). It
-  is a stated input in the workbook.
+  value. The evidence spans about 20–30%: a vacant-land model applied to improved parcels
+  gives 25%, lots that were sold and then built on about 20%, and the 1994 split 30%.
+  25% is a judgement inside that range. It is a stated input in the workbook.
 
 ## How well it holds up
 
@@ -96,8 +96,8 @@ hasn't been tried.
 
 ## Known limits
 
-- **The 25% level is anchored, not observed:** it rests on two independent methods, not
-  on vacant sales.
+- **The 25% level is a judgement, not observed:** it rests mainly on one model, inside a
+  20–30% range of evidence. At 20%, land under homes would be a fifth lower.
 - **Sales after June 2026 are a caution.** On 30 vacant sales recorded July–October
   (screened without the state codes, which aren't published yet), the error is 72%, against 61% for the
   earlier town-table version. The range is wide; re-check when the codes post.

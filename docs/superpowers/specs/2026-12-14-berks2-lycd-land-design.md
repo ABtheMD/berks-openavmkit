@@ -152,7 +152,9 @@ gives b_c. Every term is a median or a two-parameter fit an assessor can reprodu
 Vacant Berks residential lots sell for about 9% of their town's median house. The
 vacant-sale fit (`s` = 0.089) would put residential land at only 10% of improved value,
 against about 25% from two other estimates and 30% from the assessor:
-- calibrated K–Y (25.2%), which reads land value from improved sales;
+- calibrated K–Y (25.2%), which reads land value from improved sales; **corrected
+  2026-12-15:** 25.2% was an all-class aggregate, and on homes K–Y gives 10–12%, so it does
+  not support the 25% level (see the report, section 1);
 - the vacant-sale ensemble applied to improved parcels (25%), which is trained on vacant
   sales but prices each lot from its own features. A raw lot lacks the
 utilities, septic, driveway and approvals that the land under a house carries. So
