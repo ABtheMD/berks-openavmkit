@@ -704,12 +704,33 @@ reasons:
   value). Vacant sales can't improve on it, a cost-based check brackets it at 13–41%, and
   the S4L gains scale with it; the homestead gain all but disappears at the low end
   (sections 5a and 5b).
-- **Commercial values are less uniform than the assessor's** (COD 59.8 against 43.6 on 883
-  commercial sales), and building cost doesn't fix it. Adding Tyler's depreciated cost to an
+- **Eleven commercial, industrial and apartment "sales" were land sales** and are left out
+  of the scorecard (7 commercial, 3 industrial, 1 apartment). Each building was finished in a
+  later year than the sale, so the record pairs a lot's price with today's building. The
+  county's own viewer confirmed one: 401 Delaware Dr, Maxatawny sold vacant in September 2021
+  for $130,000, and its machine shop was permitted in 2022–23 and assessed as new
+  construction in October 2023 (`built_after_sale.py`). Leaving them out:
+
+  | Scorecard | Our COD | Assessor COD |
+  |---|---|---|
+  | Commercial (936 → 929 sales) | 59.9 → **48.9** | 44.8 → **42.3** |
+  | Industrial (86 → 83) | 65.5 → **62.1** | 62.9 → **45.0** |
+  | Apartment (12 → 11) | 173 → **108** | 226 → **62** |
+
+  Residential, farm and exempt are unchanged. Retraining the models without these sales was
+  tested and did not help: on the other 929 commercial sales COD went 52.4 → 53.5, within
+  noise. So the published values are kept and only the scoring changes. The screen is in
+  `settings.json` for the next full rebuild. That rebuild needs care: today's openavmkit code
+  (upstream merge since September) keeps about 2,500 more valid sales in stage 2, mostly
+  residential, which would move the land values. Our values for several of these parcels
+  are implausible (the machine shop at $10.1M, about $2,870 per sq ft, against a commercial
+  median near $100); a value-per-square-foot check is the next fix. (2026-12-16.)
+- **Commercial values are still less uniform than the assessor's** (COD 48.9 against 42.3
+  on 929 sales), and building cost doesn't fix it. Adding Tyler's depreciated cost to an
   out-of-fold commercial model made COD worse (44.8 → 46.7; industrial 67.4 → 77.9), so it
-  isn't used. Most of the gap comes from about 60 cheap sales (median $209k, against $509k
-  for all) that we value at more than 2.5× price. For 32 of them the assessor is also more
-  than twice its usual ratio; leaving those out, COD is 38.5 for us and 36.3 for the
+  isn't used. Most of the remaining gap comes from 56 cheap sales (median $184k, against
+  $504k for all) that we value at more than 2.5× price. For 27 of them the assessor is also
+  more than twice its usual ratio; leaving those out, COD is 38.9 for us and 37.5 for the
   assessor. They carry valid-sale codes and single-parcel deeds, so they aren't dropped.
   The likely missing variable is condition: the Berks commercial file records no condition,
   depreciation or obsolescence. Several of these parcels are assessed at exactly their sale
@@ -728,12 +749,12 @@ The scripts live in `scripts/berks2/` (moved there 2026-12-15) and run from any 
 their data stays in the gitignored `notebooks/pipeline/data/us-pa-berks2/`.
 
 ```
-python -m pytest scripts/berks2/test_lycd_core.py -q   # 35 tests
+python -m pytest scripts/berks2/test_lycd_core.py scripts/berks2/test_built_after_sale.py -q   # 40 tests
 python scripts/berks2/_lycd_land.py          # table, values, ladder
 python scripts/berks2/_lycd_comp_support.py  # comp support per parcel (before the workbook)
 python scripts/berks2/_lycd_workbook.py      # workbook + CompGrid + recalc check
 python scripts/berks2/_guard_predictions.py  # guard v11
-python scripts/berks2/_assessment_scorecard.py
+python scripts/berks2/_assessment_scorecard.py   # leaves out C/I/A land sales (built_after_sale.py)
 python scripts/berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-summary.csv (§5 table)
 python scripts/berks2/_ci_land_check.py      # 5a: commercial land scores + LVT sensitivity
 python scripts/berks2/_ci_land_residual.py   # 5b: Tyler cost check (CHART=4020/8050 for sensitivity)

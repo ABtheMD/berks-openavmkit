@@ -17,7 +17,9 @@ with `PYTHONIOENCODING=utf-8` on Windows.
 | `_lycd_workbook.py` | Builds the assessor workbook and checks it by LibreOffice recalculation |
 | `_method_note_pdf.py` | `python _method_note_pdf.py NOTE.md OUT.html OUT.pdf` (needs wkhtmltopdf) |
 | `_guard_predictions.py` | Vacant-land guard: caps vacant parcels at LYCD land |
-| `_assessment_scorecard.py` | County ratio-study scorecard |
+| `_assessment_scorecard.py` | County ratio-study scorecard (leaves out C/I/A land sales) |
+| `built_after_sale.py` | Land sales recorded as improved sales: flag in the CAMA master (run it) and `land_sale_mask` for the scorecard |
+| `test_built_after_sale.py` | 5 unit tests: `python -m pytest scripts/berks2/test_built_after_sale.py -q` |
 | `_lvt_shift.py` | LVT scenarios; needs the LVTShift clone beside this repo or `LVTSHIFT_PATH` |
 | `_ky_land.py` | Kolbe–Yatchew land estimates (the S4k LVT scenario; not the 25% anchor) |
 | `_land_silver_checks.py`, `_buildable_check.py`, `_dense_vacant_profile.py`, `_dense_vacant_fit.py` | Report section 2a checks (run the profile before the fit) |

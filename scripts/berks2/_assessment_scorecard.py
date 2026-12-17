@@ -95,8 +95,14 @@ def main():
 
     # ---- PART 1: scorecard on valid sales
     s = pd.read_parquet(f"{BASE}/out/look/2-clean-sales-hydrated.parquet",
-                        columns=["key", "valid_sale", "sale_price_time_adj"])
-    s = s[(s.valid_sale.fillna(False) == True) & (s.sale_price_time_adj > 0)].drop_duplicates("key")
+                        columns=["key", "valid_sale", "sale_price_time_adj", "sale_date"])
+    s = s[(s.valid_sale.fillna(False) == True) & (s.sale_price_time_adj > 0)]
+    # Leave out land sales recorded as improved sales (C/I/A building finished after the sale
+    # year; built_after_sale.py). They pair a lot's price with today's building. 2026-12-16.
+    from built_after_sale import land_sale_mask
+    _land = land_sale_mask(s)
+    print(f"scorecard: leaving out {int(_land.sum())} C/I/A land sales recorded as improved sales")
+    s = s[~_land].drop_duplicates("key")
     d = u.merge(s, on="key", how="inner")
     rows = []
     for grp, g in d.groupby("model_group"):
