@@ -1,4 +1,4 @@
-"""Positivity + vacant-land guard for model outputs (v11). For every group's ensemble
+"""Positivity + vacant-land guard + assessor cap for model outputs (v12). For every group's ensemble
 pred_universe it writes pred_universe_guarded.parquet, applying two principled corrections
 anchored on the assessor's own land value (at market level via CLR):
 
@@ -30,10 +30,19 @@ _sys.path.insert(0, _HERE)
 import glob
 import sys
 
+from guard_rules import cap_to_assessor
+
 import numpy as np
 import pandas as pd
 
 CLR = 0.321
+# CAP (v12, 2026-12-17): commercial/industrial/apartment building models are capped at
+# CAP_K x the assessor's value at market level. On held-out commercial test sales the
+# ensemble is badly over where it exceeds 3x the assessor (26 of 175; median value/price
+# 2.74 vs assessor 0.81); COD 79.2 -> 67.2. Only 3.3% of valid commercial sale prices (0%
+# industrial/apartment) run above 3x the assessor. Residential/farm/exempt are not capped.
+CAP_K = 3.0
+CAP_GROUPS = {"commercial", "industrial", "apartment"}
 OUT = sys.argv[1] if len(sys.argv) > 1 else "notebooks/pipeline/data/us-pa-berks2/out"
 
 # is_vacant lives in the assembled universe, not the ensemble prediction file
@@ -69,11 +78,19 @@ for f in sorted(glob.glob(f"{OUT}/models/*/main/ensemble/pred_universe.parquet")
     # vacant -> LYCD land, else assessor land; improved -> floor at assessor land
     guarded = np.where(is_lycd, lycd,
                        np.where(is_vac, land, np.where(below, floor, pred)))
+    guarded = pd.Series(guarded, index=d.index)
+    capped = pd.Series(False, index=d.index)
+    if grp in CAP_GROUPS:
+        c = cap_to_assessor(guarded, d.assr_market_value, CAP_K, CLR)
+        capped = (c < guarded) & ~is_vac
+        guarded = guarded.where(~capped, c)
     d["prediction_guarded"] = guarded
+    d["was_capped"] = capped
     d["was_floored"] = below & ~is_vac & ~is_lycd
     d["was_vacant_landed"] = is_vac
     d["was_lycd_landed"] = is_lycd
     d.to_parquet(f.replace("pred_universe.parquet", "pred_universe_guarded.parquet"), index=False)
     print(f"{grp:12s} floored {int(d.was_floored.sum()):6,} | vacant->land {int(is_vac.sum()):6,} "
           f"| vacant->LYCD {int(is_lycd.sum()):6,} of {len(d):7,} "
-          f"(vacant capped ${(pred[is_vac] - land[is_vac]).clip(lower=0).sum():,.0f} of over-value)")
+          f"(vacant capped ${(pred[is_vac] - land[is_vac]).clip(lower=0).sum():,.0f} of over-value)"
+          + (f" | capped at {CAP_K:g}x assessor {int(capped.sum()):,}" if grp in CAP_GROUPS else ""))

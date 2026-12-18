@@ -19,6 +19,8 @@ with `PYTHONIOENCODING=utf-8` on Windows.
 | `_guard_predictions.py` | Vacant-land guard: caps vacant parcels at LYCD land |
 | `_assessment_scorecard.py` | County ratio-study scorecard (leaves out C/I/A land sales) |
 | `built_after_sale.py` | Land sales recorded as improved sales: flag in the CAMA master (run it) and `land_sale_mask` for the scorecard |
+| `guard_rules.py` | Guard rules (the 3x-assessor cap on commercial/industrial/apartment), unit-tested |
+| `test_guard_rules.py` | 3 unit tests: `python -m pytest scripts/berks2/test_guard_rules.py -q` |
 | `test_built_after_sale.py` | 5 unit tests: `python -m pytest scripts/berks2/test_built_after_sale.py -q` |
 | `_lvt_shift.py` | LVT scenarios; needs the LVTShift clone beside this repo or `LVTSHIFT_PATH` |
 | `_ky_land.py` | Kolbe–Yatchew land estimates (the S4k LVT scenario; not the 25% anchor) |

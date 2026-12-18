@@ -514,62 +514,65 @@ neighbourhood-price land. The town-table S4L is kept for comparison.
 
 | Lens | S4 assessor split | S4v vacant model | S4k K–Y | **S4L LYCD** | S4Ls (split only) | S4L town table† |
 |---|---|---|---|---|---|---|
-| SVI Q5 (most vulnerable) | +15.5% (37%) | −31.8% (77%) | −36.5% (78%) | **−38.1% (80%)** | −39.6% (80%) | +0.5% (49%) |
-| SVI Q1 (least vulnerable) | +0.0% (49%) | −1.2% (53%) | −35.5% (76%) | **−2.8% (53%)** | −4.1% (54%) | −6.1% (56%) |
-| Reading SD | +12.1% (40%) | −38.4% (80%) | −35.3% (78%) | **−38.4% (81%)** | −40.0% (81%) | +1.8% (48%) |
-| Rest of county | +3.8% (42%) | −5.6% (58%) | −35.9% (76%) | **−9.9% (58%)** | −11.3% (59%) | −7.1% (57%) |
-| Tenant-occupied | +17.2% (33%) | +0.0% (50%) | −9.6% (55%) | **+0.0% (48%)** | +0.0% (49%) | +4.5% (39%) |
-| Homesteads | +0.0% (48%) | −11.1% (67%) | −42.5% (87%) | **−18.4% (66%)** | −19.7% (67%) | −11.9% (63%) |
-| Residential | +6.2% (44%) | −12.6% (67%) | −39.7% (84%) | **−20.3% (67%)** | −21.6% (68%) | −9.6% (60%) |
-| Vacant | +241.6% (5%) | +279.6% (5%) | +560.3% (4%) | **+235.3% (6%)** | +307.3% (5%) | +223.5% (7%) |
-| Commercial | +73.8% (26%) | +114.3% (21%) | +229.8% (11%) | **+131.2% (20%)** | +126.9% (20%) | +111.4% (21%) |
-| Industrial | −36.2% (61%) | −25.1% (56%) | +16.2% (44%) | **−20.8% (55%)** | −21.7% (55%) | −23.0% (57%) |
-| Apartment | −49.6% (72%) | −42.5% (67%) | −1.0% (50%) | **−33.4% (65%)** | −34.7% (65%) | −40.1% (67%) |
+| SVI Q5 (most vulnerable) | +18.2% (35%) | −29.3% (76%) | −33.7% (76%) | **−35.5% (78%)** | −37.1% (79%) | +0.5% (49%) |
+| SVI Q1 (least vulnerable) | +0.0% (48%) | −0.0% (51%) | −34.1% (76%) | **−1.5% (52%)** | −2.9% (53%) | −6.1% (56%) |
+| Reading SD | +15.3% (38%) | −35.7% (79%) | −32.1% (76%) | **−35.4% (79%)** | −37.2% (80%) | +1.8% (48%) |
+| Rest of county | +5.3% (41%) | −4.2% (57%) | −34.2% (75%) | **−8.6% (57%)** | −10.0% (58%) | −7.1% (57%) |
+| Tenant-occupied | +19.3% (32%) | +0.0% (49%) | −6.7% (54%) | **+0.0% (47%)** | +0.0% (48%) | +4.5% (39%) |
+| Homesteads | +0.0% (47%) | −9.5% (65%) | −40.8% (86%) | **−16.9% (65%)** | −18.3% (66%) | −11.9% (63%) |
+| Residential | +7.9% (43%) | −11.1% (66%) | −38.0% (83%) | **−18.8% (66%)** | −20.2% (67%) | −9.6% (60%) |
+| Vacant | +245.7% (5%) | +295.8% (5%) | +579.0% (4%) | **+242.9% (6%)** | +326.6% (5%) | +223.5% (7%) |
+| Commercial | +75.7% (26%) | +117.8% (20%) | +237.5% (11%) | **+134.4% (19%)** | +130.0% (20%) | +111.4% (21%) |
+| Industrial | −35.2% (61%) | −23.9% (55%) | +20.5% (43%) | **−19.9% (54%)** | −20.9% (54%) | −23.0% (57%) |
+| Apartment | −48.5% (71%) | −41.5% (67%) | +3.2% (49%) | **−32.6% (64%)** | −33.7% (65%) | −40.1% (67%) |
 
 † The town-table column was run on the school + county stack without homestead relief
 and is kept for comparison. Adding municipal taxes moved the other columns by at most 4.4
 points (8.8 on the vacant lens); adding homestead relief moved them by at most 2.9 points,
 and every equity lens moved toward larger savings (SVI Q5 −37.1% → −38.1%, homesteads
-−17.0% → −18.4%).
+−17.0% → −18.4%). **Capping commercial values at three times the assessor's (2026-12-17,
+section 6) then moved them back by 1.3–2.9 points** (SVI Q5 −38.1% → −35.5%, Reading
+−38.4% → −35.4%, homesteads −18.4% → −16.9%), because less commercial value means less
+commercial land to shift the tax onto. The table above is after the cap.
 
 **In dollars** (median yearly bill, county + school + municipal, after homestead relief):
 
 | Group | Parcels | Today (S0) | Pure LVT (S4L) | Median change |
 |---|---|---|---|---|
-| SVI Q5 (most vulnerable) | 28,881 | $1,662 | $1,004 | −$571 |
-| Reading SD | 25,276 | $1,477 | $907 | −$530 |
-| Homesteads | 73,265 | $4,753 | $4,235 | −$635 |
-| Residential | 130,092 | $4,193 | $3,522 | −$643 |
-| Commercial | 7,751 | $5,514 | $11,194 | +$4,495 |
+| SVI Q5 (most vulnerable) | 28,881 | $1,662 | $1,051 | −$531 |
+| Reading SD | 25,276 | $1,477 | $950 | −$487 |
+| Homesteads | 73,265 | $4,753 | $4,302 | −$580 |
+| Residential | 130,092 | $4,193 | $3,583 | −$591 |
+| Commercial | 7,751 | $5,514 | $11,050 | +$4,560 |
 
 Municipal taxes raise the dollar stakes most in Reading, where the city rate (19.2 mills)
 is above the school rate (17.9). Reading's homestead credit ($731) is the county's
 largest, so it lowers Reading bills today and under LVT alike: a Reading homestead's
-median bill goes from $1,166 to $632.
+median bill goes from $1,166 to $661.
 
 **Reading the table**
 - **The equity story changed back.** On neighbourhood-price LYCD, pure LVT cuts the median
-  bill by about 38% for the most vulnerable quintile and for Reading SD. Four in five of
-  those parcels pay less. The town table showed these groups breaking even. The cause is
+  bill by about 35% for the most vulnerable quintile and for Reading SD. Nearly four in five
+  of those parcels pay less. The town table showed these groups breaking even. The cause is
   the land shift in section 2c: Reading's small lots now carry about 11.5% of their value
   as land instead of 22.8%.
-- **The three market-based land bases now agree on direction.** LYCD (−38.1%), the
-  vacant-sale model (−31.8%) and Kolbe–Yatchew (−36.5%; this basis puts land under homes
+- **The three market-based land bases now agree on direction.** LYCD (−35.5%), the
+  vacant-sale model (−29.3%) and Kolbe–Yatchew (−33.7%; this basis puts land under homes
   at about 10%, the raw-lot level) all cut the most vulnerable
-  quintile's bills by about a third. The town table was the outlier, and its
+  quintile's bills by about 30–35%. The town table was the outlier, and its
   "neutral" result came from the border artifact, not from the market.
-- **Homeowners and residential gain more** (−18.4% and −20.3%). Tenant-occupied parcels
-  now break even (+0.0%, against +4.5%). Commercial pays more (+131%).
+- **Homeowners and residential gain more** (−16.9% and −18.8%). Tenant-occupied parcels
+  now break even (+0.0%, against +4.5%). Commercial pays more (+134%).
 - **The vacant-lot valuation choice matters to vacant-land owners, not to the equity
   lenses.**
   - The S4L-to-S4Ls gap is about 1 point on the SVI, Reading, tenant, homestead and
-    residential lenses, and 72 points on the vacant lens (+235.3% vs +307.3%).
+    residential lenses, and 84 points on the vacant lens (+242.9% vs +326.6%).
   - For non-Clean & Green vacant residential and farm parcels, the tax base is $518M
     under LYCD vs $771M on the old model value ($489M on the town table with the density
-    split). Total bills are $25.4M vs $38.2M; today they are $5.9M.
-  - Median vacant residential bills: built-up lots (3,200) $1,178, against $182 today;
-    other lots (4,545) $2,579, against $414. In Reading SD (992 vacant residential lots)
-    the median goes from $155 today to $423.
+    split). Total bills are $25.8M vs $38.9M; today they are $5.9M.
+  - Median vacant residential bills: built-up lots (3,200) $1,195, against $182 today;
+    other lots (4,545) $2,622, against $414. In Reading SD (992 vacant residential lots)
+    the median goes from $155 today to $443.
 - **These lenses are a fresh run on the current models, not the August figures.** The S4,
   S4v and S4k columns differ from the August report, because the model values have been
   rebuilt since v6. Compare scenarios within this table only.
@@ -580,8 +583,8 @@ median bill goes from $1,166 to $632.
 ## 5a. How much the result depends on commercial land
 
 LYCD covers residential and farm land only. Commercial, industrial and apartment parcels
-keep the assessor's 1994 land split, scaled to market: land is 30.1% of their improved
-modeled value. This section checks whether sales could do better, and how far the LVT
+keep the assessor's 1994 land split, scaled to market: land is 29.6% of their improved
+modeled value (after the section 6 cap). This section checks whether sales could do better, and how far the LVT
 result moves if that share is wrong (`_ci_land_check.py`, checked 2026-12-16).
 
 **The vacant sales can't beat the assessor here.** Berks has 66 valid vacant commercial
@@ -608,16 +611,16 @@ down. Median % change in bill against today:
 
 | Commercial land vs today | SVI Q5 | Reading SD | Homesteads | Residential | Commercial | Industrial |
 |---|---|---|---|---|---|---|
-| Half (15%) | −20.7% | −19.1% | −4.5% | −6.3% | +40.4% | −51.1% |
-| Three-quarters (23%) | −30.4% | −30.1% | −12.0% | −14.0% | +89.9% | −35.1% |
-| **Today (30%)** | **−38.1%** | **−38.4%** | **−18.4%** | **−20.3%** | **+131.2%** | **−20.8%** |
-| One and a quarter (38%) | −44.1% | −44.9% | −23.7% | −25.6% | +161.0% | −8.5% |
-| One and a half (45%) | −48.7% | −49.9% | −28.0% | −29.9% | +176.1% | +0.0% |
+| Half (15%) | −18.5% | −16.4% | −3.5% | −5.1% | +41.0% | −50.2% |
+| Three-quarters (22%) | −27.9% | −27.2% | −10.7% | −12.6% | +92.1% | −32.6% |
+| **Today (30%)** | **−35.5%** | **−35.4%** | **−16.9%** | **−18.8%** | **+134.4%** | **−19.9%** |
+| One and a quarter (37%) | −41.5% | −42.0% | −22.1% | −24.0% | +166.8% | −6.8% |
+| One and a half (44%) | −46.2% | −47.0% | −26.5% | −28.2% | +182.2% | +0.0% |
 
 - **The direction holds across the whole range:** vulnerable areas, Reading and
   homeowners pay less; commercial pays more.
 - **The size doesn't.** Each quarter-step in commercial land moves the most vulnerable
-  fifth's saving by 5–10 points. Halving commercial land roughly halves the residential gains.
+  fifth's saving by 5–9 points. Halving commercial land roughly halves the residential gains.
   Quote the S4L figures as resting on the 1994 commercial split.
 - **A cost-based check follows in section 5b.**
 
@@ -635,22 +638,22 @@ Two ways to split value into land and buildings:
 - **Land curve.** On 968 valid improved sales, fit
   `price = M × depreciated cost + a × T × (lot ÷ L)^b`, with T the neighbourhood home
   price. Fitted: M = 1.22, b = 0.21. Out of fold it prices those sales with a 36% median
-  error, against 27% for the modeled values the LVT uses (which were trained on these
+  error, against 26% for the modeled values the LVT uses (which were trained on these
   sales), so it's a usable but rough model. Land is the fitted land term.
 - **Value minus cost.** Land is the modeled value minus M × depreciated cost, floored at 0.
 
 | Land as a share of improved value | Today (1994 split) | Land curve | Value minus cost |
 |---|---|---|---|
-| Commercial (6,597 parcels) | 32.9% | 13.1% | 48.0% |
+| Commercial (6,597 parcels) | 32.5% | 14.1% | 44.8% |
 | Industrial (691) | 19.2% | 11.0% | 3.5% |
 | Apartments (244) | 18.3% | 8.2% | 27.8% |
-| **All** | **30.1%** | **12.5%** | **40.7%** |
+| **All** | **29.6%** | **13.3%** | **37.7%** |
 
 Switching to Tyler's charts that bottom out at 20% or 50% good moves these by at most 5
 points, because the multiplier M absorbs the change. The two methods disagree for two
 reasons:
-- **Large commercial properties.** The top tenth of commercial parcels by value holds 63%
-  of commercial value and is worth about 1.7 times what cost plus the land curve
+- **Large commercial properties.** The top tenth of commercial parcels by value holds 62%
+  of commercial value and is worth about 1.55 times what cost plus the land curve
   explains. Value minus cost calls that whole gap land; the land curve calls none of it
   land. The truth is likely in between: some is location, some is income or business
   value that a cost model doesn't see.
@@ -662,15 +665,15 @@ reasons:
 
 | Commercial land basis | SVI Q5 | Reading SD | Homesteads | Residential | Commercial | Industrial | Apartments |
 |---|---|---|---|---|---|---|---|
-| Land curve (12.5%) | −12.7% | −11.0% | −0.3% | −1.8% | +108.8% | +31.7% | −54.7% |
-| **Today, 1994 split (30.1%)** | **−38.1%** | **−38.4%** | **−18.4%** | **−20.3%** | **+131.2%** | **−20.8%** | **−33.4%** |
-| Value minus cost (40.7%) | −41.5% | −40.9% | −25.5% | −26.7% | +134.0% | −100.0% | −19.5% |
+| Land curve (13.3%) | −12.7% | −11.0% | −0.2% | −1.8% | +108.8% | +31.7% | −54.7% |
+| **Today, 1994 split (29.6%)** | **−35.5%** | **−35.4%** | **−16.9%** | **−18.8%** | **+134.4%** | **−19.9%** | **−32.6%** |
+| Value minus cost (37.7%) | −36.4% | −34.8% | −22.4% | −23.4% | +131.3% | −100.0% | −16.0% |
 
 - **The cost check brackets the 1994 split, so it stays.** It can't pick a better
-  number: the two cost-based splits span 13% to 41%, and 30% sits inside.
-- **Vulnerable areas and Reading save under every basis tested,** from about 11% to 42%.
+  number: the two cost-based splits span 13% to 38%, and 30% sits inside.
+- **Vulnerable areas and Reading save under every basis tested,** from about 11% to 36%.
 - **The homestead gain depends on commercial land.** It shrinks steadily as commercial
-  land falls: −18.4% at 30%, −4.5% at 15% (section 5a), −0.3% at the 12.5% low bound.
+  land falls: −16.9% at 30%, −3.5% at 15% (section 5a), −0.2% at the 13% low bound.
 - The −100% industrial figure under value minus cost is an artifact of zero land on
   obsolete plants, not a real prediction.
 
@@ -701,7 +704,7 @@ reasons:
 - The scorecard's residential PRB moved from −0.083 to −0.127. Re-check it after the next
   full model run.
 - **Commercial, industrial and apartment land keep the 1994 split** (30% of improved
-  value). Vacant sales can't improve on it, a cost-based check brackets it at 13–41%, and
+  value). Vacant sales can't improve on it, a cost-based check brackets it at 13–38%, and
   the S4L gains scale with it; the homestead gain all but disappears at the low end
   (sections 5a and 5b).
 - **Eleven commercial, industrial and apartment "sales" were land sales** and are left out
@@ -722,15 +725,33 @@ reasons:
   noise. So the published values are kept and only the scoring changes. The screen is in
   `settings.json` for the next full rebuild. That rebuild needs care: today's openavmkit code
   (upstream merge since September) keeps about 2,500 more valid sales in stage 2, mostly
-  residential, which would move the land values. Our values for several of these parcels
-  are implausible (the machine shop at $10.1M, about $2,870 per sq ft, against a commercial
-  median near $100); a value-per-square-foot check is the next fix. (2026-12-16.)
-- **Commercial values are still less uniform than the assessor's** (COD 48.9 against 42.3
-  on 929 sales), and building cost doesn't fix it. Adding Tyler's depreciated cost to an
+  residential, which would move the land values. (2026-12-16.)
+- **Commercial, industrial and apartment values are capped at three times the assessor's
+  value at market level** (assessed ÷ CLR; `_guard_predictions.py` v12, 2026-12-17). The
+  commercial model produced implausible values on small or odd buildings: a 240 sq ft
+  building valued at $14.1M ($58,879 per sq ft), and the machine shop above at $10.1M.
+  - **Why the assessor, not a $/sq ft limit.** 1,174 commercial parcels have no recorded
+    building area, and on tiny buildings $/sq ft mostly reflects land. Value against the
+    assessor tests cleanly instead.
+  - **Why 3×.** On 175 held-out commercial test sales the model is badly over wherever it
+    exceeds 3× the assessor (26 sales; median value ÷ price 2.74, against 0.81 for the
+    assessor), and capping takes held-out COD from 79.2 to 67.2. Only 3.3% of valid
+    commercial sale prices, and none for industrial or apartments, run above 3× the
+    assessor, so the cap rarely clips a real price.
+  - **Effect.** 847 commercial values come down, by $821M in total (commercial roll
+    $10.85B → $10.02B); the machine shop goes to $2.39M. Parcels over $1,000 per sq ft fall
+    from 44 to 23, and the highest from $58,879 to $5,140. Industrial and apartment values
+    don't change, because they take the income value. Residential, farm and exempt are
+    untouched. Commercial scorecard COD goes 48.9 → **45.0** (assessor 42.3).
+  - **LVT.** Less commercial value means less commercial land, so the S4L savings shrink
+    by 1.3–2.9 points: SVI Q5 −38.1% → −35.5%, Reading −38.4% → −35.4%, homesteads
+    −18.4% → −16.9%. Sections 5, 5a and 5b show the capped figures.
+- **Commercial values are still less uniform than the assessor's** (COD 45.0 against 42.3
+  on 929 sales after the cap), and building cost doesn't fix it. Adding Tyler's depreciated cost to an
   out-of-fold commercial model made COD worse (44.8 → 46.7; industrial 67.4 → 77.9), so it
-  isn't used. Most of the remaining gap comes from 56 cheap sales (median $184k, against
+  isn't used. Most of the remaining gap comes from 54 cheap sales (median $167k, against
   $504k for all) that we value at more than 2.5× price. For 27 of them the assessor is also
-  more than twice its usual ratio; leaving those out, COD is 38.9 for us and 37.5 for the
+  more than twice its usual ratio; leaving those out, COD is 38.1 for us and 37.5 for the
   assessor. They carry valid-sale codes and single-parcel deeds, so they aren't dropped.
   The likely missing variable is condition: the Berks commercial file records no condition,
   depreciation or obsolescence. Several of these parcels are assessed at exactly their sale
@@ -749,11 +770,12 @@ The scripts live in `scripts/berks2/` (moved there 2026-12-15) and run from any 
 their data stays in the gitignored `notebooks/pipeline/data/us-pa-berks2/`.
 
 ```
-python -m pytest scripts/berks2/test_lycd_core.py scripts/berks2/test_built_after_sale.py -q   # 40 tests
+python -m pytest scripts/berks2/test_lycd_core.py scripts/berks2/test_built_after_sale.py scripts/berks2/test_guard_rules.py -q   # 43 tests
 python scripts/berks2/_lycd_land.py          # table, values, ladder
 python scripts/berks2/_lycd_comp_support.py  # comp support per parcel (before the workbook)
 python scripts/berks2/_lycd_workbook.py      # workbook + CompGrid + recalc check
-python scripts/berks2/_guard_predictions.py  # guard v11
+python scripts/berks2/_guard_predictions.py  # guard v12 (adds the 3x-assessor cap on C/I/A)
+python notebooks/pipeline/data/us-pa-berks2/_income_final_roll.py   # roll reads the guarded values
 python scripts/berks2/_assessment_scorecard.py   # leaves out C/I/A land sales (built_after_sale.py)
 python scripts/berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-summary.csv (§5 table)
 python scripts/berks2/_ci_land_check.py      # 5a: commercial land scores + LVT sensitivity
