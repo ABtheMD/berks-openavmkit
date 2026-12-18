@@ -37,7 +37,7 @@ import shap
 from datetime import date
 from numpy.linalg import LinAlgError
 from joblib import Parallel, delayed
-from typing import Union, Any, Dict
+from typing import Union, Any, Dict, Optional, Tuple
 
 from pandas.core.dtypes.common import is_numeric_dtype
 
