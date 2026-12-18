@@ -335,3 +335,20 @@ def test_adjusted_comps_skips_comps_without_coordinates():
     r = lc.adjusted_comps([40.4], _east([0]), [5_000.0], [100_000.0], [1.0], ["s"],
                           **_comps([0, 100], lat=[np.nan, 40.4]), b=0.5, k=1)
     assert r["pos"][0].tolist() == [1]
+
+
+# ---------------------------------------------------------------- gate mode
+def test_gate_mode_holdout_when_test_is_a_subset():
+    v = [f"s{i}" for i in range(100)]
+    assert lc.gate_mode(v, v[:20]) == "holdout"
+
+
+def test_gate_mode_oof_when_test_covers_all_sales():
+    # openavmkit CV mode: pred_test is out-of-fold for every sale, nothing left to train on
+    v = [f"s{i}" for i in range(100)]
+    assert lc.gate_mode(v, v) == "oof"
+
+
+def test_gate_mode_oof_when_too_few_left_to_train():
+    v = [f"s{i}" for i in range(100)]
+    assert lc.gate_mode(v, v[:80], min_train=30) == "oof"

@@ -261,26 +261,36 @@ def main():
         t = t.merge(uni[["key", "city", "school_district", "model_group",
                          "land_area_sqft", "dense"]], on="key", how="left")
         t = cellify(t).rename(columns={"land_area_sqft": "lot"})
-        train = v[~v["key"].isin(t["key"])]
-        s_t, b_t = lc.fit_size_curve(train["price"], train["T"], train["L"], train["lot"])
         t["dense"] = t["dense"].fillna(False).astype(bool)
-        if split:
-            s_t0, s_t1 = lc.fit_group_shares(train["price"], train["T"], train["L"],
-                                             train["lot"], train["dense"], b_t)
-            sh_t = np.where(t["dense"].values, s_t1, s_t0)
+        mode = lc.gate_mode(v["key_sale"], t["key_sale"])
+        if mode == "oof":
+            # openavmkit CV mode: its test predictions are out of fold for every sale,
+            # so compare them with LYCD's own out-of-fold estimates on the same sales
+            t["lycd"] = t["key_sale"].astype(str).map(
+                v.assign(ks=v["key_sale"].astype(str)).drop_duplicates("ks")
+                 .set_index("ks")["oof"])
+            ly_label = "LYCD (out-of-fold)"
         else:
-            sh_t = s_t
-        t["lycd"] = lc.lycd_land(t["lot"], t["T"], t["L"], 1.0, b_t).values * sh_t
+            train = v[~v["key"].isin(t["key"])]
+            s_t, b_t = lc.fit_size_curve(train["price"], train["T"], train["L"], train["lot"])
+            if split:
+                s_t0, s_t1 = lc.fit_group_shares(train["price"], train["T"], train["L"],
+                                                 train["lot"], train["dense"], b_t)
+                sh_t = np.where(t["dense"].values, s_t1, s_t0)
+            else:
+                sh_t = s_t
+            t["lycd"] = lc.lycd_land(t["lot"], t["T"], t["L"], 1.0, b_t).values * sh_t
+            ly_label = "LYCD (fit excl. test)"
         both = t[t["prediction"].gt(0) & t["lycd"].gt(0)]
         bases_b = [
-            _row("LYCD (fit excl. test)", lc.ladder_metrics(both["lycd"],
+            _row(ly_label, lc.ladder_metrics(both["lycd"],
                                                             both["sale_price_time_adj"])),
             _row("vacant-sale ensemble", lc.ladder_metrics(both["prediction"],
                                                            both["sale_price_time_adj"])),
             _row("assessor/CLR", lc.ladder_metrics(
                 both["key"].map(au["assr_land_value"]) / CLR, both["sale_price_time_adj"])),
         ]
-        _print_ladder(f"(b) GATE SET: vacant-ensemble test sales, both > 0 "
+        _print_ladder(f"(b) GATE SET [{mode}]: vacant-ensemble test sales, both > 0 "
                       f"(of {len(t)})", bases_b)
 
         ly, ens = bases_b[0]["medape"], bases_b[1]["medape"]

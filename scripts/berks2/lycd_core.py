@@ -136,6 +136,16 @@ def fit_oof(df: pd.DataFrame, n_folds: int = 5, group_col: str | None = None) ->
     return out
 
 
+def gate_mode(sale_keys, test_keys, min_train: int = 30) -> str:
+    """How to score LYCD on the vacant ensemble's test sales.
+
+    "holdout": openavmkit held back a test split, so refit LYCD without those sales.
+    "oof": openavmkit's CV mode scores every sale out of fold, leaving (almost) nothing
+    to refit on; compare against LYCD's own out-of-fold estimates instead."""
+    left = len(set(map(str, sale_keys)) - set(map(str, test_keys)))
+    return "holdout" if left >= min_train else "oof"
+
+
 def fit_group_shares(price, T, L, lot, group, b: float) -> tuple[float, float]:
     """(share where group is False, share where group is True) at a fixed size exponent b.
 

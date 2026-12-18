@@ -1,6 +1,6 @@
 # A land value tax in Berks County: what it would do to tax bills
 
-December 2026 · a revenue-neutral, pure land value tax, with land values estimated from sales
+December 2026 (rebuilt 18 December) · a revenue-neutral, pure land value tax, with land values estimated from sales
 
 **What this is.** An estimate of how each property's 2026 tax bill would change if the
 county, each school district and each municipality raised the same money it does today,
@@ -11,35 +11,38 @@ data, not a proposal from any taxing body. The full analysis is in
 
 ## The headline
 
-Under a pure land value tax, **61% of taxable parcels would pay less.** Lower-value homes,
+Under a pure land value tax, **60% of taxable parcels would pay less.** Lower-value homes,
 Reading and the boroughs pay less; vacant land, commercial sites and homes on large rural
 lots pay more.
 
 | Group | Parcels | Bill today (median) | Land value tax (median) | Median change | Median % | Share paying less |
 |---|---|---|---|---|---|---|
-| All taxable parcels | 146,473 | $4,243 | $3,813 | −$439 | −14.0% | 61% |
-| Most vulnerable fifth of areas (CDC SVI) | 28,881 | $1,662 | $1,051 | −$531 | −35.5% | 78% |
-| Reading School District | 25,276 | $1,477 | $950 | −$487 | −35.4% | 79% |
-| Lowest-value fifth of homes | 24,470 | $1,593 | $981 | −$549 | −37.3% | 86% |
-| Homesteads (owner-occupied) | 73,265 | $4,753 | $4,302 | −$580 | −16.9% | 65% |
-| Tenant-occupied | 47,751 | $3,034 | $2,976 | about $0 | 0.0% | 47% |
-| Apartments | 246 | $31,006 | $20,131 | −$7,305 | −32.6% | 64% |
-| Industrial | 923 | $11,874 | $8,026 | −$1,320 | −19.9% | 54% |
-| Commercial | 7,751 | $5,514 | $11,050 | +$4,560 | +134.4% | 19% |
-| Vacant land | 11,445 | $408 | $1,687 | +$1,176 | +242.9% | 6% |
+| All taxable parcels | 146,473 | $4,243 | $3,945 | −$361 | −11.4% | 60% |
+| Most vulnerable fifth of areas (CDC SVI) | 28,881 | $1,662 | $1,138 | −$470 | −31.2% | 76% |
+| Reading School District | 25,276 | $1,477 | $1,020 | −$428 | −31.1% | 77% |
+| Lowest-value fifth of homes | 24,470 | $1,593 | $1,068 | −$462 | −31.4% | 82% |
+| Homesteads (owner-occupied) | 73,265 | $4,753 | $4,413 | −$502 | −14.6% | 64% |
+| Tenant-occupied | 47,751 | $3,034 | $3,153 | about $0 | 0.0% | 46% |
+| Apartments | 246 | $31,006 | $20,098 | −$7,535 | −33.4% | 65% |
+| Industrial | 923 | $11,874 | $7,856 | −$1,433 | −19.9% | 55% |
+| Commercial | 7,751 | $5,514 | $11,041 | +$4,612 | +132.3% | 18% |
+| Vacant land | 11,445 | $408 | $1,959 | +$1,460 | +262.7% | 5% |
 
 Bills are county + school + municipal tax, after each homestead's state school-tax relief.
-Medians of different groups don't add up to the total.
+Medians of different groups don't add up to the total. These figures use the rebuild of 18
+December on the current version of the modeling software, which counts about 2,300 more
+valid home sales; it took about 4 points off the savings for vulnerable areas and Reading
+(−35% before).
 
 ## Why the bills move
 
 - **A land value tax charges for land, not buildings.** A parcel pays more when its land
   is a large part of its value, and less when its building is. A Reading rowhouse is mostly
-  building on a small lot: land is about 12% of its value. A house on several rural acres
+  building on a small lot: land is about 13% of its value. A house on several rural acres
   can be half land or more.
-- **So the land share decides the bill.** Homes in the lowest tenth by land share (about
-  15% land) save a median 38%. Homes in the highest tenth (about 69% land) pay a median
-  114% more.
+- **So the land share decides the bill.** Homes in the lowest tenth by land share in the
+  1994 split (about 15% land) save a median 35%. Homes in the highest tenth (about 69% land)
+  pay a median 113% more.
 - **Vacant land and commercial sites pay more** because they carry the most land per
   dollar of building: a vacant lot is all land, and commercial land is about a third of
   commercial value against a quarter for homes. Apartments and industrial plants pay less
@@ -47,11 +50,11 @@ Medians of different groups don't add up to the total.
 
 ## Where: by municipality
 
-Reading and the boroughs gain the most. The median homestead saves $2,344 in Boyertown,
-$1,968 in Kutztown, $1,942 in Topton, $1,643 in Shillington and $494 in Reading, where
+Reading and the boroughs gain the most. The median homestead saves $2,150 in Boyertown,
+$1,818 in Kutztown, $1,815 in Topton, $1,449 in Shillington and $449 in Reading, where
 bills are already low. Townships with large residential lots pay more: the median
-homestead pays $2,947 more in Brecknock, $2,742 more in North Heidelberg, $2,471 more in
-District and $1,889 more in Earl. In 45 of the 73 municipalities with homesteads, the
+homestead pays $2,659 more in Brecknock, $2,346 more in North Heidelberg, $2,110 more in
+District and $1,488 more in Earl. In 44 of the 73 municipalities with homesteads, the
 median homestead pays less. Page 3 lists every municipality.
 
 ## What the result rests on
@@ -60,16 +63,16 @@ median homestead pays less. Page 3 lists every municipality.
   method note). Commercial, industrial and apartment land keeps the 1994 assessment split,
   scaled to market, because vacant commercial sales can't improve on it.
 - **The land values decide the story.** On the 1994 land split itself, the most
-  vulnerable fifth would pay 18.2% *more*. Two other market-based land estimates
-  agree with this one: −35.5% here, −29.3% on a vacant-land sales model and −33.7% on a
-  statistical estimate from home sales.
+  vulnerable fifth would pay 17.3% *more*. Two other market-based land estimates
+  agree on the direction, by less: −31.2% here, −21.4% on a vacant-land sales model and
+  −15.3% on a statistical estimate from home sales.
 - **Commercial land sets the size of the gains.** Commercial land keeps the 1994 split
-  (30% of value); a check from building costs puts it anywhere from 13% to 38%. Across
-  that range the most vulnerable fifth saves 13% to 36% and commercial pays more, but at
-  the low end the homestead saving all but disappears (−0.2%).
+  (30% of value); a check from building costs puts it anywhere from 14% to 38%. Across
+  that range the most vulnerable fifth saves 9% to 32% and commercial pays more, but at
+  the low end the homestead saving disappears.
 - **Commercial values are capped at three times the assessor's.** Where the commercial
-  model ran above that, it was badly over on held-out sales, so 847 commercial values were
-  lowered. That takes about 2.5 points off the savings above.
+  model ran above that, it was badly over on held-out sales, so 650 commercial values were
+  lowered. That takes a few points off the savings above.
 - **Revenue-neutral for every taxing body.** The county, each of the 20 school districts
   and each of the 72 municipalities that levy a property tax raise exactly what they do
   today: $873.7M before homestead relief, $846.1M after.
@@ -84,6 +87,9 @@ median homestead pays less. Page 3 lists every municipality.
   build or sell, which is the point of the tax, but values and bills here are held at 2026.
 - **Homestead relief** uses the state's 2025-26 estimate per homestead. Farmstead and
   municipal homestead exclusions are not modeled.
+- **Vacant lots may be valued high.** On 30 vacant-lot sales recorded after the data
+  (July–October, screened without the state's codes), the land values came out at 1.8 times
+  the price. If the state codes confirm it, the vacant-land bills above are too high.
 - **Values are modeled 2026 market values,** not the assessor's. A real shift would run on
   a reassessment.
 - **Legal authority** to adopt a land value tax differs by type of taxing body in
@@ -100,40 +106,40 @@ so the median falls on the Clean & Green farms, whose bills are held. Adamstown 
 
 | Municipality | Parcels | Change | Less | Homestead | Municipality | Parcels | Change | Less | Homestead |
 |---|---|---|---|---|---|---|---|---|---|
-| Adamstown | 4 | +18% | 25% | +$462 | Maidencreek | 3,179 | −17% | 66% | −$1,014 |
-| Albany | 863 | +13% | 18% | +$983 | Marion | 785 | 0% | 40% | −$429 |
-| Alsace | 1,657 | +6% | 38% | $0 | Maxatawny | 1,457 | 0% | 46% | −$263 |
-| Amity | 4,312 | −11% | 62% | −$799 | Mohnton | 1,032 | −28% | 80% | −$1,298 |
-| Bally | 458 | −37% | 86% | −$1,800 | Mount Penn | 1,195 | −36% | 89% | −$1,815 |
-| Bechtelsville | 331 | −33% | 81% | −$1,590 | Muhlenberg | 7,779 | −25% | 76% | −$1,216 |
-| Berkshire Heights | 559 | −18% | 70% | −$862 | New Morgan | 22 | +211% | 23% | — |
-| Bern | 2,320 | +10% | 40% | +$394 | North Heidelberg | 541 | +52% | 15% | +$2,742 |
-| Bernville | 333 | −29% | 81% | −$1,082 | Oley | 1,599 | −4% | 54% | −$821 |
-| Bethel | 1,673 | +9% | 22% | +$231 | Ontelaunee | 1,130 | −5% | 52% | −$766 |
-| Birdsboro | 1,760 | −33% | 88% | −$1,438 | Penn | 933 | +18% | 24% | +$785 |
-| Boyertown | 1,374 | −49% | 88% | −$2,344 | Perry | 1,083 | +12% | 27% | +$363 |
-| Brecknock | 1,891 | +53% | 8% | +$2,947 | Pike | 796 | +28% | 12% | +$1,508 |
-| Caernarvon | 1,495 | −15% | 58% | −$1,332 | Reading | 25,276 | −35% | 79% | −$494 |
-| Centerport | 130 | +7% | 43% | −$5 | Richmond | 1,410 | +23% | 19% | +$882 |
-| Centre | 1,657 | +27% | 24% | +$1,058 | Robeson | 3,069 | +28% | 25% | +$1,233 |
-| Colebrookdale | 2,103 | −25% | 66% | −$1,336 | Robesonia | 847 | −30% | 86% | −$1,123 |
-| Cumru | 5,359 | −20% | 64% | −$1,060 | Rockland | 1,561 | +12% | 27% | +$503 |
-| District | 622 | +42% | 10% | +$2,471 | Ruscombmanor | 1,729 | +14% | 32% | +$177 |
-| Douglass | 1,380 | +15% | 29% | +$395 | Shillington | 2,126 | −39% | 93% | −$1,643 |
-| Earl | 1,358 | +42% | 12% | +$1,889 | Shoemakersville | 555 | −26% | 82% | −$898 |
-| Exeter | 9,033 | −12% | 62% | −$869 | Sinking Spring | 1,409 | −20% | 76% | −$1,175 |
-| Fleetwood | 1,533 | −30% | 86% | −$1,290 | South Heidelberg | 2,670 | −13% | 57% | −$1,013 |
-| Greenwich | 1,188 | +30% | 13% | +$1,442 | Spring | 9,485 | −16% | 72% | −$842 |
-| Hamburg | 1,687 | −39% | 82% | −$1,288 | St. Lawrence | 710 | −15% | 68% | −$858 |
-| Heidelberg | 696 | 0% | 47% | −$231 | Tilden | 1,168 | +26% | 29% | +$935 |
-| Hereford | 946 | +3% | 32% | +$246 | Topton | 752 | −46% | 88% | −$1,942 |
-| Jefferson | 885 | 0% | 36% | +$69 | Tulpehocken | 1,168 | +6% | 33% | +$237 |
-| Kenhorst | 1,282 | −37% | 90% | −$1,376 | Union | 1,597 | +19% | 32% | +$598 |
-| Kutztown | 1,532 | −45% | 85% | −$1,968 | Upper Bern | 734 | +31% | 11% | +$1,257 |
-| Laureldale | 1,635 | −33% | 88% | −$1,346 | Upper Tulpehocken | 794 | +30% | 16% | +$1,320 |
-| Leesport | 757 | −27% | 79% | −$1,203 | Washington | 1,621 | +1% | 42% | $0 |
-| Lenhartsville | 74 | +8% | 43% | −$70 | Wernersville | 929 | −29% | 84% | −$1,436 |
-| Longswamp | 1,954 | 0% | 48% | −$147 | West Reading | 1,482 | −28% | 84% | −$1,117 |
-| Lower Alsace | 1,814 | −17% | 68% | −$1,149 | Windsor | 1,023 | +5% | 36% | +$155 |
-| Lower Heidelberg | 2,132 | −9% | 61% | −$828 | Womelsdorf | 947 | −33% | 85% | −$1,242 |
-| Lyons | 184 | −16% | 73% | −$643 | Wyomissing | 2,909 | 0% | 51% | −$154 |
+| Adamstown | 4 | +17% | 25% | +$420 | Maidencreek | 3,179 | −14% | 65% | −$838 |
+| Albany | 863 | +8% | 18% | +$671 | Marion | 785 | 0% | 39% | −$583 |
+| Alsace | 1,657 | +6% | 37% | $0 | Maxatawny | 1,457 | 0% | 43% | −$154 |
+| Amity | 4,312 | −10% | 62% | −$713 | Mohnton | 1,032 | −24% | 78% | −$1,093 |
+| Bally | 458 | −34% | 86% | −$1,626 | Mount Penn | 1,195 | −32% | 88% | −$1,621 |
+| Bechtelsville | 331 | −33% | 82% | −$1,634 | Muhlenberg | 7,779 | −23% | 75% | −$1,120 |
+| Berkshire Heights | 559 | −17% | 68% | −$786 | New Morgan | 22 | +212% | 27% | — |
+| Bern | 2,320 | +8% | 41% | +$193 | North Heidelberg | 541 | +44% | 16% | +$2,346 |
+| Bernville | 333 | −26% | 81% | −$991 | Oley | 1,599 | −4% | 53% | −$793 |
+| Bethel | 1,673 | +6% | 23% | +$99 | Ontelaunee | 1,130 | −4% | 52% | −$682 |
+| Birdsboro | 1,760 | −30% | 87% | −$1,282 | Penn | 933 | +16% | 26% | +$680 |
+| Boyertown | 1,374 | −44% | 87% | −$2,150 | Perry | 1,083 | +14% | 25% | +$396 |
+| Brecknock | 1,891 | +49% | 9% | +$2,659 | Pike | 796 | +24% | 12% | +$1,232 |
+| Caernarvon | 1,495 | −15% | 59% | −$1,416 | Reading | 25,276 | −31% | 77% | −$449 |
+| Centerport | 130 | +7% | 42% | +$48 | Richmond | 1,410 | +23% | 19% | +$818 |
+| Centre | 1,657 | +24% | 25% | +$1,010 | Robeson | 3,069 | +25% | 26% | +$1,042 |
+| Colebrookdale | 2,103 | −20% | 64% | −$1,188 | Robesonia | 847 | −24% | 83% | −$908 |
+| Cumru | 5,359 | −16% | 64% | −$897 | Rockland | 1,561 | +12% | 27% | +$510 |
+| District | 622 | +36% | 11% | +$2,110 | Ruscombmanor | 1,729 | +12% | 32% | +$150 |
+| Douglass | 1,380 | +13% | 30% | +$265 | Shillington | 2,126 | −34% | 92% | −$1,449 |
+| Earl | 1,358 | +38% | 15% | +$1,488 | Shoemakersville | 555 | −22% | 79% | −$812 |
+| Exeter | 9,033 | −10% | 60% | −$724 | Sinking Spring | 1,409 | −17% | 74% | −$1,023 |
+| Fleetwood | 1,533 | −27% | 85% | −$1,145 | South Heidelberg | 2,670 | −10% | 56% | −$821 |
+| Greenwich | 1,188 | +30% | 13% | +$1,454 | Spring | 9,485 | −12% | 68% | −$659 |
+| Hamburg | 1,687 | −35% | 80% | −$1,161 | St. Lawrence | 710 | −13% | 65% | −$769 |
+| Heidelberg | 696 | 0% | 44% | −$74 | Tilden | 1,168 | +23% | 28% | +$844 |
+| Hereford | 946 | +4% | 32% | +$199 | Topton | 752 | −41% | 88% | −$1,815 |
+| Jefferson | 885 | 0% | 36% | $0 | Tulpehocken | 1,168 | +7% | 33% | +$228 |
+| Kenhorst | 1,282 | −32% | 88% | −$1,220 | Union | 1,597 | +20% | 32% | +$583 |
+| Kutztown | 1,532 | −42% | 85% | −$1,818 | Upper Bern | 734 | +34% | 10% | +$1,254 |
+| Laureldale | 1,635 | −30% | 87% | −$1,242 | Upper Tulpehocken | 794 | +24% | 18% | +$1,103 |
+| Leesport | 757 | −26% | 77% | −$1,139 | Washington | 1,621 | +1% | 43% | $0 |
+| Lenhartsville | 74 | +5% | 42% | −$94 | Wernersville | 929 | −24% | 79% | −$1,234 |
+| Longswamp | 1,954 | 0% | 47% | −$103 | West Reading | 1,482 | −26% | 83% | −$1,047 |
+| Lower Alsace | 1,814 | −14% | 68% | −$1,038 | Windsor | 1,023 | +7% | 35% | +$249 |
+| Lower Heidelberg | 2,132 | −7% | 59% | −$679 | Womelsdorf | 947 | −28% | 82% | −$1,072 |
+| Lyons | 184 | −10% | 67% | −$427 | Wyomissing | 2,909 | −3% | 54% | −$320 |

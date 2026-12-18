@@ -1,6 +1,6 @@
 # Land values from sales: a method note for Berks County
 
-December 2026 · residential and farm parcels
+December 2026 (rebuilt 18 December) · residential and farm parcels
 
 **What this is.** A land value for each of Berks County's 137,192 residential and farm
 parcels, built only from Berks sales, by formulas the assessment office can rebuild every
@@ -11,7 +11,7 @@ covered.
 **Why it's needed.** The current split between land and building dates from the 1994 base
 year, and it puts land at about 30% of value almost everywhere: 30.6% for Reading
 rowhouses and 29.5% for suburban lots of half an acre or more. Estimated from sales, the two
-are about 12% and 29%.
+are about 13% and 29%.
 
 ## The formula
 
@@ -22,64 +22,64 @@ land = share × T × (lot ÷ L) ^ b
 | | Residential | Farm |
 |---|---|---|
 | **T**, local price level | median time-adjusted price of the 50 nearest valid home sales | median valid farm sale price in the town (school district, then county, when the town has fewer than 10) |
-| **L**, reference lot | 8,276 sq ft, the county median lot of valid home sales | median lot of the same sales as T |
-| **b**, size exponent | 0.366 (doubling a lot adds 29%) | 0.589 (doubling adds 50%) |
-| **share**, vacant lot | 0.084 | 0.438 |
-| **share**, land under a house | 0.184 | 0.438 |
+| **L**, reference lot | 7,841 sq ft, the county median lot of valid home sales | median lot of the same sales as T |
+| **b**, size exponent | 0.331 (doubling a lot adds 26%) | 0.983 (doubling nearly doubles it) |
+| **share**, vacant lot | 0.101 | 0.359 |
+| **share**, land under a house | 0.190 | 0.359 |
 
 - **Sales used:** valid arm's-length sales (state STEB codes) through June 2026,
-  time-adjusted to 1 January 2026; one sale per parcel, the latest. 18,622 home sales,
-  312 farm sales, 337 residential and 94 farm vacant-lot sales.
+  time-adjusted to 1 January 2026; one sale per parcel, the latest. 20,859 home sales,
+  341 farm sales, 380 residential and 110 farm vacant-lot sales.
 - **b and the vacant share** come from one straight-line fit on the vacant sales:
   ln(price ÷ T) against ln(lot ÷ L). In the workbook this is `LINEST` on the Calibration
   sheet.
-- **The improved share (0.184)** is set so residential land totals 25% of improved market
+- **The improved share (0.190)** is set so residential land totals 25% of improved market
   value. The evidence spans about 20–30%: a vacant-land model applied to improved parcels
-  gives 25%, lots that were sold and then built on about 20%, and the 1994 split 30%.
+  gives 25.5%, lots that were sold and then built on about 23%, new homes about 20%, and the
+  1994 split 30%.
   25% is a judgement inside that range. It is a stated input in the workbook.
 
 ## How well it holds up
 
 | Check | Sales-based land | Current (1994) land ÷ CLR |
 |---|---|---|
-| All 337 residential vacant sales, median error (each fitted without itself) | **44.6%** | 52.7% |
-| 60 held-out residential vacant sales, median error | 45.9% | 45.1% |
-| 18 held-out farm vacant sales, median error | **23.0%** | 88.8% (Clean & Green use value) |
-| Town borders where land jumps more than 25% (of 65) | **12** | 17 |
-| Parcels whose value falls inside their 5 adjusted comps' range | 91–95% | — |
+| All 380 residential vacant sales, median error (each fitted without itself) | **44.5%** | 53.2% |
+| Same sales, against a vacant-land model scored the same way (372 sales) | **43.7%** | model 47.8% |
+| All 110 farm vacant sales, median error | **33.7%** | 92.7% (Clean & Green use value) |
+| Town borders where land jumps more than 25% (of 65) | **13** | 17 |
+| Parcels whose value falls inside their 5 adjusted comps' range | 92–94% | — |
 
-Vacant-lot prices are noisy, so 45% median errors are normal for any land method, and 60
-sales can't separate two methods reliably. The comparison that matters most is the
-largest one: all 337 residential vacant sales.
+Vacant-lot prices are noisy, so 45% median errors are normal for any land method. The
+comparison that matters most is the largest one: all 380 residential vacant sales.
 
 ## Questions you are likely to ask
 
 **Why is vacant land valued lower than land under a house?** Raw lots and developed lots
-are different products. Berks vacant lots sell for about 16% of the local median house.
-The 21 lots that were sold and then built on sold for much more: valued at the improved
-share they come out at 1.23× their prices, and at the vacant share 0.56×. Lots still
-vacant come out at 0.90× under the vacant share. A developed lot carries utilities,
+are different products. Berks vacant lots sell for about 19% of the town's median house.
+The 28 lots that were sold and then built on sold for much more (43%): valued at the
+improved share they come out at 1.11× their prices, and at the vacant share 0.59×. Lots
+still vacant come out at 0.93× under the vacant share. A developed lot carries utilities,
 septic, driveway and approvals; the improved share counts those as land.
 
 **Why not take the sale price and subtract the building cost?** It depends entirely on the
-cost assumed. For the 111 homes sold in the year they were built or the year after, land is 30% of price at
-$150/sq ft of building, 24% at $162 and 6% at $200. Berks has no residential cost table to
-settle it. The improved share implies $176/sq ft, a plausible figure.
+cost assumed. For the 115 homes sold in the year they were built or the year after, land is
+29% of price at $150/sq ft of building, 24% at $162 and 6% at $200. Berks has no residential
+cost table to settle it. The improved share implies $174/sq ft, a plausible figure.
 
 **The comps on the CompGrid sheet spread widely.** They do. Five nearby vacant sales,
-adjusted for location and size, typically differ 4–8× from lowest to highest; that is the
+adjusted for location and size, typically differ 4–7× from lowest to highest; that is the
 vacant-lot market. The formula is fitted on all the sales at once, so it usually lands
-inside that range, about 10% below the comps' median. Treat the grid as support for a
+inside that range, 5–10% below the comps' median. Treat the grid as support for a
 range, not a single figure.
 
-**Reading's land values look low.** Land is 11.5% of a Reading home's value here, against
-30.6% in the 1994 split. The vacant-land model, fitted separately, finds 12.3%. Reading's
+**Reading's land values look low.** Land is 12.5% of a Reading home's value here, against
+30.6% in the 1994 split. The vacant-land model, fitted separately, finds 16.8%. Reading's
 rowhouse gap lots sell for about 5% of the town's median house.
 
 **Why a neighbourhood price instead of a town rate table?** A town table made land jump
 at town lines: at Hamburg–Windsor, land was 4.8× higher on one side for homes of the same
-value. The nearest-50-sales price cut the flagged borders from 28 to 12 and lowered the
-error on vacant sales from 51% to 45%.
+value. The nearest-50-sales price cut the flagged borders from 27 to 13 and lowered the
+error on vacant sales from 49% to 45%.
 
 ## Rebuilding it each year
 
@@ -99,8 +99,11 @@ hasn't been tried.
 - **The 25% level is a judgement, not observed:** it rests mainly on one model, inside a
   20–30% range of evidence. At 20%, land under homes would be a fifth lower.
 - **Sales after June 2026 are a caution.** On 30 vacant sales recorded July–October
-  (screened without the state codes, which aren't published yet), the error is 72%, against 61% for the
-  earlier town-table version. The range is wide; re-check when the codes post.
-- **12 borders still jump by more than 25%,** the largest Hamburg–Windsor at 2.3×.
-- **Farm is thin** (94 vacant sales) and still uses town rates, so it steps at town lines.
+  (screened without the state codes, which aren't published yet), the formula comes out at
+  1.79× price with a 79% error, worse than the assessor (66%) and the vacant-land model
+  (47%). If the state codes confirm it, the vacant share is too high for today's market.
+- **13 borders still jump by more than 25%,** the largest Hamburg–Windsor at 2.2×.
+- **Farm is thin** (110 vacant sales) and still uses town rates, so it steps at town lines.
+  Its size exponent is near 1, so a large farm's land comes out near its whole value: 449
+  of 5,028 improved farms are capped at their modeled total.
 - **Site improvements count as land** on developed lots, by design.
