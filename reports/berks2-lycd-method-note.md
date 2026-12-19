@@ -98,10 +98,10 @@ hasn't been tried.
 
 - **The 25% level is a judgement, not observed:** it rests mainly on one model, inside a
   20–30% range of evidence. At 20%, land under homes would be a fifth lower.
-- **Sales after June 2026 are a caution.** On 30 vacant sales recorded July–October
-  (screened without the state codes, which aren't published yet), the formula comes out at
-  1.79× price with a 79% error, worse than the assessor (66%) and the vacant-land model
-  (47%). If the state codes confirm it, the vacant share is too high for today's market.
+- **Sales after June 2026 need the state codes.** On 30 vacant sales recorded July–October,
+  screened without the state codes, the formula reads 1.79× price. That comes from the
+  sample: 11 sold for under $20,000 (side lots and nominal deeds), and without them it reads
+  0.88. On validated sales it reads 0.76–0.93 of price, so the vacant share stands.
 - **13 borders still jump by more than 25%,** the largest Hamburg–Windsor at 2.2×.
 - **Farm is thin** (110 vacant sales) and still uses town rates, so it steps at town lines.
   Its size exponent is near 1, so a large farm's land comes out near its whole value: 449

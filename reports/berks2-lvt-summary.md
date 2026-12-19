@@ -87,9 +87,10 @@ median homestead pays less. Page 3 lists every municipality.
   build or sell, which is the point of the tax, but values and bills here are held at 2026.
 - **Homestead relief** uses the state's 2025-26 estimate per homestead. Farmstead and
   municipal homestead exclusions are not modeled.
-- **Vacant lots may be valued high.** On 30 vacant-lot sales recorded after the data
-  (July–October, screened without the state's codes), the land values came out at 1.8 times
-  the price. If the state codes confirm it, the vacant-land bills above are too high.
+- **Vacant-lot values check out against validated sales.** On sales the state's codes
+  accept, the land values come to 0.76–0.93 of price. A check on 30 later sales, screened
+  without those codes, read 1.8 times price, but 11 of them sold for under $20,000 (side lots
+  and nominal deeds); the rest read 0.88. It will be rechecked when the codes are published.
 - **Values are modeled 2026 market values,** not the assessor's. A real shift would run on
   a reassessment.
 - **Legal authority** to adopt a land value tax differs by type of taxing body in

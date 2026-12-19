@@ -362,13 +362,35 @@ time. With the seller check (the last block of the script's output):
 
 - **The improved-home model still holds up out of time** (12.2% against 17.1% for the
   assessor).
-- **On these 30 vacant sales LYCD is now the worst of the three** (79% error, 1.79× price),
-  where the vacant-sale model is the best (47%). On January–June, under the same stand-in
-  screen, LYCD did best (61.5% against 64.0% and 83.6%). The higher vacant share of the rebuild
-  raises LYCD on exactly the cheap, unscreened lots discussed below.
-- **This is the open warning on residential vacant land.** Thirty sales with a stand-in screen
-  can't overturn 380 STEB-valid sales, but if the July–December STEB codes confirm it, the
-  vacant share is too high for the current market.
+- **On these 30 vacant sales LYCD reads 1.79× price, but the sample causes it, not LYCD**
+  (checked 2026-12-19). The same frozen land values, scored on vacant residential sales
+  (STEB-valid where the codes exist):
+
+  | Vacant residential sales | n | LYCD ÷ price |
+  |---|---|---|
+  | All valid modeled sales, 2021 to June 2026 (time-adjusted) | 380 | 0.93 |
+  | Each half-year from 2025 on | 24–35 each | 0.78–0.82 |
+  | January–June 2026, STEB-valid | 34 | 0.76 (90% range 0.63–0.95) |
+  | July–October, stand-in screen, sales of $20,000 or more | 19 | 0.88 (90% range 0.65–1.17) |
+  | July–October, stand-in screen, all | 30 | 1.79 (90% range 1.00–2.33) |
+
+  Two things lift the July–October figure:
+  - **The screen is one-sided.** It drops "vacant" sales priced like a house (new homes not
+    yet assessed), but has no rule for cheap non-market deeds. Applied to January–June sales,
+    the same screen raises LYCD from 0.80 to 0.96 of price with no change in values.
+  - **Eleven of the 30 sold for under $20,000**, among them two lots bought by one buyer on
+    one day at $2,200 each, a $1,500 deed and an $8,000 rural lot. These look like side-lot,
+    adjoiner and nominal transfers that the state codes usually void. Without them the rest
+    read 0.88, exactly what January–June sales of $20,000 or more read under the same
+    screen and drop (0.88, n=29).
+
+  The vacant-sale model moved the same way, from 0.57 of price on January–June STEB-valid
+  sales to 1.07 here, so the shift is in the sample rather than in either estimator. **No
+  value is changed.** If anything, valid vacant lots have sold about 20% above LYCD since
+  2025, within the noise of a few dozen sales a year. The check is worth repeating once the
+  July–December STEB codes are published. `_fresh_sales_test.py` now prints both checks:
+  a `$20k+` line in every block, and a last block applying the new-construction drop to
+  January–June.
 
 The rest of this section is the September data.
 
@@ -764,8 +786,9 @@ September data):
 ## 6. Limitations
 
 - **Residential vacant-sale evidence cannot fully tell the methods apart.** On the rebuild
-  LYCD leads the assessor and the vacant-sale model on all 380 sales out of fold, but it is
-  the worst of the three on the 30 unscreened post-pull sales, at 1.79× price (section 2b).
+  LYCD leads the assessor and the vacant-sale model on all 380 sales out of fold. On the 30
+  post-pull sales it reads 1.79× price, but that comes from the stand-in screen and 11 sales
+  under $20,000; on the rest it reads 0.88 (section 2b).
   The residential level (25%) is a judgement within the 20–30% the evidence spans, closest
   to the vacant-sale model (section 1); it is not observed directly.
 - **The neighbourhood price needs coordinates and a nearest-sales step.** Every

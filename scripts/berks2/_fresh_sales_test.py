@@ -78,6 +78,9 @@ def score(df, label):
     for d, name in ((True, "built-up"), (False, "other")):
         x = vr[vr["dense"].eq(d)]
         out[f"vacant residential {name}: LYCD"] = lc.ladder_metrics(x["land_value"], x["PRICE"])
+    # side lots and nominal deeds sit at the cheap end; the state codes usually void them
+    x = vr[vr["PRICE"].ge(20000)]
+    out["vacant residential $20k+: LYCD"] = lc.ladder_metrics(x["land_value"], x["PRICE"])
     print(f"\n=== {label}")
     for k, m in out.items():
         print(f"  {k:42s} n={m['n']:5d}  err {m['medape']:6.1f}%  ratio {m['med_ratio']:.2f}"
@@ -117,6 +120,13 @@ print(f"seller check drops {int((new['screen'] & new['related']).sum())} more")
 res["out_of_time_basic"] = score(new[new["screen"] & ~newc], f"Sales {CUTOFF.date()} to {new['SALEDT'].max().date()}, stand-in screen")
 res["out_of_time"] = score(new[new["screen"] & ~newc & ~new["related"]],
                            "Same, plus seller check (no shared surname, no estate)")
+# the new-construction drop above removes only expensive "vacant" sales; apply it to Jan-Jun
+# too, to see how much that one-sided rule alone lifts the vacant ratios
+_tm = old[old["screen"] & ~old["vac"]].groupby("MUNI")["PRICE"].median()
+oldc = old["vac"] & (old["BLDG_VALUE"].fillna(0).gt(0)
+                     | old["PRICE"].ge(old["MUNI"].map(_tm).fillna(np.inf)))
+res["calib_screen_drop"] = score(old[old["screen"] & ~oldc],
+                                 "Jan-Jun 2026, stand-in screen + the same new-construction drop")
 json.dump(res, open(f"{BASE}/out/land/fresh-sales-test.json", "w"), indent=1)
 print("wrote out/land/fresh-sales-test.json")
 # per-sale rows behind the out-of-time vacant residential/farm lines (for inspection)
