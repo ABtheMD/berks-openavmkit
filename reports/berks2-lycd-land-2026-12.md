@@ -810,6 +810,16 @@ September data):
   sale prices; LYCD fixes that level but is less uniform.
 - **Farm is thin.** 110 vacant sales, and about half the parcels on school-district or county
   rates.
+- **Lot sizes come from the parcel map, and 327 parcels disagree with the county file by more
+  than 2×** (checked 2026-12-19; list in `reports/berks2-acreage-mismatch.csv`). 147 are
+  sub-parcel records, such as buildings on a shared lot, that inherit the parent's map
+  outline. The other 180 are ordinary parcels (95 residential, 41 farm): in 134 the map shows
+  more land, in 46 less. The 197 with an LYCD value carry $80.3M of land that rests on the map
+  figure. The fits are unaffected: no vacant sale differs by more than 1.5×, and only 27 of
+  25,753 valid sales differ by more than 2×. The worst case was a 62-acre Robeson farm sale
+  ($600,000, 2022) whose parcel now maps at 0.25 acre, likely after a subdivision. It drove
+  September's farm size exponent down to 0.59, and today's sales screening drops it. The
+  county can say which acreage is right for each listed parcel.
 - **Site improvements are taxed as land on developed lots** (the two-share design). A
   pure-LVT purist would separate them.
 - **The scorecard's residential PRB is −0.131** on the rebuild (−0.083 before LYCD, −0.127
@@ -902,6 +912,7 @@ python scripts/berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-su
 python scripts/berks2/_ci_land_check.py      # 5a: commercial land scores + LVT sensitivity
 python scripts/berks2/_ci_land_residual.py   # 5b: Tyler cost check (CHART=4020/8050 for sensitivity)
 python scripts/berks2/_fresh_sales_test.py   # 2b; needs in/refresh-2026-12/ pull
+python scripts/berks2/_acreage_mismatch.py out_v13_archive   # section 6 acreage list
 python scripts/berks2/_lycd_smooth_variants.py   # 2c variant table
 python scripts/berks2/_lycd_smoothness.py                # 2c border check
 ```

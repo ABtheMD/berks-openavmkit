@@ -26,6 +26,7 @@ with `PYTHONIOENCODING=utf-8` on Windows.
 | `_ky_land.py` | Kolbe–Yatchew land estimates (the S4k LVT scenario; not the 25% anchor) |
 | `_land_silver_checks.py`, `_buildable_check.py`, `_dense_vacant_profile.py`, `_dense_vacant_fit.py` | Report section 2a checks (run the profile before the fit) |
 | `_fresh_sales_test.py` | Section 2b check on sales after the data pull |
+| `_acreage_mismatch.py` | Parcels whose county-file and map acreage differ by more than 2x; writes `reports/berks2-acreage-mismatch.csv` (2 tests in `test_acreage_mismatch.py`) |
 | `_lycd_smoothness.py`, `_lycd_smooth_variants.py` | Section 2c border checks |
 | `_lvt_by_municipality.py` | LVT summary appendix: S4L bill change by municipality (after `_lvt_shift`) |
 | `_ci_land_residual.py` | Section 5b: Tyler cost check on commercial land, LVT on both bounds (after `_lvt_shift`) |
