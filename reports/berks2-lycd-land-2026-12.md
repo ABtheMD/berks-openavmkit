@@ -24,8 +24,8 @@ arrived in an upstream change of 2026-09-22.
 
 What moved: residential land rose slightly (vacant share 0.084 → 0.101), farm land now
 scales almost one-for-one with acreage (b 0.59 → 0.98), and the pure-LVT savings for
-vulnerable areas shrank by about 4 points (section 5). The published figures are kept in
-`out/_pre-v13/` for comparison.
+vulnerable areas shrank by about 4 points (section 5). The pre-rebuild figures survive in
+the tables labelled September data and "before rebuild".
 
 **Revised 2026-12-15: residential land now uses a neighbourhood price, not a town price**
 (section 2c). The town rate table made land values jump at town borders. Tables marked
@@ -907,8 +907,7 @@ python scripts/berks2/_lycd_smoothness.py                # 2c border check
 ```
 
 The 2026-12-18 rebuild first re-ran openavmkit pipeline stages 1–3 for every group, then the
-steps above in this order. The published outputs from before the rebuild are in
-`out/_pre-v13/`.
+steps above in this order. The pre-rebuild output snapshot was deleted on 2026-12-19.
 
 Backups of the pre-LYCD state are saved as `*.pre-lycd.*` next to each output, and as
 `_lvt_shift.pre-lycd.py`. The town-table outputs (before section 2c) are in
