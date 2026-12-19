@@ -104,6 +104,7 @@ hasn't been tried.
   0.88. On validated sales it reads 0.76–0.93 of price, so the vacant share stands.
 - **13 borders still jump by more than 25%,** the largest Hamburg–Windsor at 2.2×.
 - **Farm is thin** (110 vacant sales) and still uses town rates, so it steps at town lines.
-  Its size exponent is near 1, so a large farm's land comes out near its whole value: 449
-  of 5,028 improved farms are capped at their modeled total.
+  Its size exponent near 1 is stable (robust fits 0.93–0.94), but above 80 acres it rests
+  on 4 vacant sales. There a farm's land comes out near its whole value: 449 of 5,028
+  improved farms, 345 of them over 80 acres, are capped at their modeled total.
 - **Site improvements count as land** on developed lots, by design.

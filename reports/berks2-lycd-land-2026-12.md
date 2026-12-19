@@ -74,13 +74,32 @@ s_imp = 0.1843 on 337 vacant sales; farm b = 0.589 and share 0.4385 on 94. The t
 version (2026-12-14 to 2026-12-15) used b = 0.496, s_imp = 0.2182, and vacant shares of
 0.1066 (other) and 0.0621 (built-up).
 
-**Farm b near 1 (rebuild).** With 16 more vacant farm sales, farm land now rises almost in
-proportion to acreage: doubling a farm's acreage nearly doubles its land value. It fits the
-vacant sales better (out-of-fold error 40.6% → 33.7%, correlation 0.40 → 0.65), but it puts
-more of a large farm's value in land. Farm land is now 57% of improved farm value (50%
-before), and 449 of 5,028 improved farms have land above their modeled total, capped at the
-total (67 before). Farm bills don't change in any LVT scenario, because Clean & Green is held
-at today's bill, so this matters for the assessor's land roll, not for section 5.
+**Farm b near 1 (rebuild).** Farm land now rises almost in proportion to acreage: doubling a
+farm's acreage nearly doubles its land value. It fits the vacant sales better (out-of-fold
+error 40.6% → 33.7%, correlation 0.40 → 0.65), but it puts more of a large farm's value in
+land. Farm land is now 57% of improved farm value (50% before), and 449 of 5,028 improved
+farms have land above their modeled total, capped at the total (67 before). Farm bills don't
+change in any LVT scenario, because Clean & Green is held at today's bill, so this matters
+for the assessor's land roll, not for section 5.
+
+Checked 2026-12-19:
+
+- **The exponent is stable.** A fit that discounts outlying sales gives 0.94, a fit through
+  the median 0.93, and the bootstrap 90% range is 0.86–1.12. Dropping the ten sales with the
+  most pull on the fit still gives 0.95. Vacant farmland sells for a nearly flat
+  $17,000–18,000 an acre from 10 to 80 acres.
+- **September's 0.59 came from one bad sale,** not from the sales the rebuild added. A
+  Robeson farm sold in 2022 for $600,000 as 62 acres, but its parcel now maps at a quarter
+  acre (section 6). The tiny lot gave it huge pull on the fit, and today's sales screening
+  drops it. Without it, the September sales give 0.90.
+- **The weak spot is farms above 80 acres.** 818 improved farms are that big, but only 4
+  vacant sales are, at about $13,600 an acre. There LYCD puts land at about 95% of the
+  modeled total. On the 30 big-farm sales land comes to 0.90 of price and the model to
+  0.98, so both are about right on average. These farms hold 345 of the 449 caps. On the
+  median capped farm (118 acres) land exceeds the modeled total by 22%, which leaves no
+  building value; the assessor puts those buildings at about $370,000 at market level.
+  Tapering the curve above 80 acres would shrink the caps, but only 4 vacant sales support
+  any shape there, so the curve is left as fitted.
 
 **Why two residential shares.** Vacant Berks lots sell for about 19% of their town's median
 house. Fitted on vacant sales alone, land under homes would come to about 13% of their
@@ -803,9 +822,11 @@ September data):
 - **s_imp is a stated number in the workbook.** Solving it needs every parcel's modeled
   value, which the workbook doesn't carry. Clipping at the parcel's total moves it by less
   than 1%.
-- **Farm land scales almost one-for-one with acreage** (b = 0.98 on the rebuild, 0.59 before).
-  It fits vacant farm sales better, but puts 57% of improved farm value in land, and 449
-  improved farms have land capped at their modeled total. The farm scorecard COD rose from
+- **Farm land scales almost one-for-one with acreage** (b = 0.98 on the rebuild, 0.59 before;
+  the 0.59 came from one bad sale, section 1). The exponent is stable, but above 80 acres it
+  rests on 4 vacant sales. It fits vacant farm sales better, but puts 57% of improved farm
+  value in land, and 449 improved farms (345 of them over 80 acres) have land capped at their
+  modeled total, leaving them no building value. The farm scorecard COD rose from
   33.9 to 38.1. Before LYCD, the main farm model priced vacant farmland about 56% above its
   sale prices; LYCD fixes that level but is less uniform.
 - **Farm is thin.** 110 vacant sales, and about half the parcels on school-district or county
