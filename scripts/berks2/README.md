@@ -30,6 +30,9 @@ with `PYTHONIOENCODING=utf-8` on Windows.
 | `_lycd_smoothness.py`, `_lycd_smooth_variants.py` | Section 2c border checks |
 | `_lvt_by_municipality.py` | LVT summary appendix: S4L bill change by municipality (after `_lvt_shift`) |
 | `_ci_land_residual.py` | Section 5b: Tyler cost check on commercial land, LVT on both bounds (after `_lvt_shift`) |
+| `_exempt_cost.py` | Section 5c: exempt parcels by depreciated cost plus alternative-use land (after `_ci_land_residual` at CHART=4035) |
+| `tyler_cost.py` | Tyler cost tables applied to the commercial file; shared by sections 5b and 5c |
+| `exempt_rules.py` | Section 5c's rules (6 tests in `test_exempt_rules.py`) |
 | `_lvt_resolve.py` | Shared pure-LVT re-solve used by the two `_ci_land_*` scripts |
 | `_ci_land_check.py` | Section 5a: commercial land on vacant sales + LVT sensitivity (after `_lvt_shift`) |
 

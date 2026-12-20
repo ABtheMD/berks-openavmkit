@@ -618,6 +618,7 @@ out.
 **Exempt value rose from $1.66B to $2.84B** ($2.79B on v14). The rebuilt exempt ensemble includes the linear
 model, which values the largest exempt buildings by floor area (a 2.08M sq ft campus comes
 to $64M, against $630k before). Exempt parcels pay no tax, so the LVT is unaffected.
+Section 5c values exempt parcels by cost instead.
 
 On vacant-parcel sales only, guarded values run at a median 0.93 of price for residential
 (380 sales) and 0.91 for farm (110), against 0.90 and 0.91 in September. Section 2 gives
@@ -826,6 +827,53 @@ September data):
 - The −100% industrial figure under value minus cost is an artifact of zero land on
   obsolete plants, not a real prediction.
 
+## 5c. Exempt parcels by cost (added 2026-12-20)
+
+Sales models can't value most exempt property: schools, churches, hospitals and campuses
+almost never sell, and the exempt model values its largest buildings by floor area
+(section 4). `_exempt_cost.py` values them the way an assessor would: building cost for
+special-purpose buildings, and land at its best alternative use.
+
+- **Buildings.** Tyler's depreciated cost, priced exactly as in section 5b, times the same
+  market multiplier (M = 0.99, fitted on commercial sales). This applies to the 1,290
+  exempt parcels with buildings in the county's commercial file.
+- **Land.** The larger of two values: the parcel as a residential lot (the LYCD
+  residential vacant curve, with its 50-nearest-sales price) or as farmland (the LYCD farm
+  curve at its town's rate). The residential curve flattens quickly with lot size, so
+  above about 1.6 acres the farm value is the larger (813 parcels).
+- **Everything else.** The 897 improved parcels with no commercial building record have
+  house-type buildings and sell like houses, so they keep the sales model. The 2,272
+  vacant parcels get their land.
+
+| Exempt parcels | Parcels | Sales model | Cost and land |
+|---|---|---|---|
+| With a priced building (cost + land) | 1,290 | $1,778M | $3,288M |
+| Vacant (land) | 2,272 | $690M | $580M |
+| House-type buildings (sales model kept) | 897 | $319M | $319M |
+| **All** | **4,459** | **$2,787M** | **$4,188M** |
+
+The large buildings move most. The 2.08M sq ft campus costs $624M to replace and comes to
+$311M after depreciation, against $63M from the sales model, which has seen nothing like it
+sell.
+
+**Against sales:**
+- **151 house-type sales:** unchanged (COD 9.1).
+- **13 sales of parcels with a priced building:** median 0.90 of price, against 1.12 for
+  the sales model, but far more scattered (COD 56.9 against 30.5). The sales model was
+  trained on these sales and the cost values weren't. The largest, $87.4M for 62 acres, is
+  valued at $33M; a hospital-type sale probably carries value beyond the real estate.
+- **8 vacant sales:** land comes to 0.87 of price (COD 67.5). The sales model put them at
+  3.6 times price.
+
+**Beyond the evidence.** 65 parcels are larger than the largest vacant farm sale (154
+acres): 40,577 acres, mostly game lands, parks and watershed. At the farm rate their land
+comes to $572M. Forest land likely sells below farmland, so this is probably high. These
+parcels are flagged (`beyond_evidence` in `out/land/exempt-cost.parquet`); without their
+land the exempt total would be $3.62B.
+
+Exempt parcels pay no tax, so no bill changes. The guarded roll (section 4) still carries
+the sales model's exempt values; quote this section's instead.
+
 ## 6. Limitations
 
 - **Residential vacant-sale evidence cannot fully tell the methods apart.** On the rebuild
@@ -936,9 +984,11 @@ September data):
   puts commercial values about 20% higher and gives the v13 figures. The rebuild's earlier
   fix (sale building age when the sales table has no year built) was merged upstream as #441
   on 2026-12-18.
-- **Exempt values are crude.** The rebuilt exempt model values its largest buildings by floor
-  area (total $2.79B on v14, against $1.66B in September). Exempt parcels pay no tax, so this
-  doesn't touch the LVT, but the exempt values shouldn't be quoted.
+- **Exempt values come from cost, not sales (section 5c).** The rebuilt exempt sales model
+  values its largest buildings by floor area (total $2.79B on v14), so its values shouldn't
+  be quoted. Section 5c's cost values total $4.19B, of which $572M is farm-rate land on 65
+  tracts larger than any farm sale, likely high. Exempt parcels pay no tax, so neither
+  touches the LVT.
 
 ## Reproduce (`PYTHONIOENCODING=utf-8`)
 
@@ -958,6 +1008,7 @@ python scripts/berks2/_assessment_scorecard.py   # leaves out C/I/A land sales (
 python scripts/berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-summary.csv (§5 table)
 python scripts/berks2/_ci_land_check.py      # 5a: commercial land scores + LVT sensitivity
 python scripts/berks2/_ci_land_residual.py   # 5b: Tyler cost check (CHART=4020/8050 for sensitivity)
+python scripts/berks2/_exempt_cost.py        # 5c: exempt by cost (after 5b at CHART=4035)
 python scripts/berks2/_fresh_sales_test.py   # 2b; needs in/refresh-2026-12/ pull
 python scripts/berks2/_acreage_mismatch.py   # section 6 acreage list
 python scripts/berks2/_lycd_smooth_variants.py   # 2c variant table
