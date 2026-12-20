@@ -6,8 +6,8 @@ more than 2x, one of them is stale (a subdivision, a merged outline) and the par
 LYCD land value rests on the map figure.
 
 Run from anywhere:  python scripts/berks2/_acreage_mismatch.py [OUT_DIR]
-OUT_DIR defaults to the data folder's out/; pass out_v13_archive to match the published
-reports. Writes reports/berks2-acreage-mismatch.csv and prints a summary.
+OUT_DIR defaults to the data folder's out/, which the published reports use.
+Writes reports/berks2-acreage-mismatch.csv and prints a summary.
 """
 import os as _os, sys as _sys  # noqa: E401
 _HERE = _os.path.dirname(_os.path.abspath(__file__))

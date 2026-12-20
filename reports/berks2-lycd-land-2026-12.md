@@ -859,7 +859,7 @@ September data):
   than 2×** (checked 2026-12-19; list in `reports/berks2-acreage-mismatch.csv`). 147 are
   sub-parcel records, such as buildings on a shared lot, that inherit the parent's map
   outline. The other 180 are ordinary parcels (95 residential, 41 farm): in 134 the map shows
-  more land, in 46 less. The 197 with an LYCD value carry $80.3M of land that rests on the map
+  more land, in 46 less. The 197 with an LYCD value carry $73.0M of land ($80.3M on v13) that rests on the map
   figure. The fits are unaffected: no vacant sale differs by more than 1.5×, and only 27 of
   25,753 valid sales differ by more than 2×. The worst case was a 62-acre Robeson farm sale
   ($600,000, 2022) whose parcel now maps at 0.25 acre, likely after a subdivision. It drove
@@ -959,7 +959,7 @@ python scripts/berks2/_lvt_shift.py          # S4L / S4Ls + out/lvt/lycd-lens-su
 python scripts/berks2/_ci_land_check.py      # 5a: commercial land scores + LVT sensitivity
 python scripts/berks2/_ci_land_residual.py   # 5b: Tyler cost check (CHART=4020/8050 for sensitivity)
 python scripts/berks2/_fresh_sales_test.py   # 2b; needs in/refresh-2026-12/ pull
-python scripts/berks2/_acreage_mismatch.py out_v13_archive   # section 6 acreage list
+python scripts/berks2/_acreage_mismatch.py   # section 6 acreage list
 python scripts/berks2/_lycd_smooth_variants.py   # 2c variant table
 python scripts/berks2/_lycd_smoothness.py                # 2c border check
 ```
